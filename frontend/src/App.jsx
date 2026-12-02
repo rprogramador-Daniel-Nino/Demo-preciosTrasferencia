@@ -22,7 +22,7 @@ import {
 } from './services/firestoreRepo';
 import { separarEstudio, SELLO_ESTUDIO, sonDelEstudio, ROL_EDITOR } from './services/firestoreModelo';
 import {
-  NUMERO_ETAPA, contribuyenteCompleto, motorComparableCompleto, operacionesPrestamoCompleto,
+  NUMERO_ETAPA, validarEtapa, listarFaltantes,
   estadoDesdeEtapa, etapaMaximaEfectiva,
 } from './services/flujoEstudio';
 import {
@@ -117,6 +117,10 @@ export default function App() {
   const vigilante = useRef(null);
   /* Identificador recién copiado, para confirmarlo en el botón un instante. */
   const [idCopiado, setIdCopiado] = useState(null);
+  /* Qué etapas ya intentaron confirmarse y fallaron: decide SI se pintan bordes rojos en la
+     pantalla activa, nunca CUÁLES campos — eso siempre sale de `validarEtapa(numero, study)`
+     en vivo, para que corregir un campo quite su borde rojo sin otro clic. */
+  const [mostrarErroresEtapa, setMostrarErroresEtapa] = useState({});
 
   const temporizador = useRef(null);
   const cargando = useRef(false);
@@ -504,6 +508,7 @@ export default function App() {
     cargando.current = true;
     setEstudioAjeno(ajeno);
     setActiveStudyId(id);
+    setMostrarErroresEtapa({});
     /* Estudios guardados antes de que existiera el candado por etapas no traen
        `etapaMaxima`: sin este respaldo amanecerían con el sidebar bloqueado en la etapa 1
        aunque ya estén completos o finalizados. Los estudios nuevos ya traen `etapaMaxima: 0`
@@ -796,6 +801,11 @@ export default function App() {
   const confirmarEtapaActual = () => {
     const numero = NUMERO_ETAPA[activeTab];
     if (!numero) return;
+    if (!validarEtapa(numero, study).ok) {
+      setMostrarErroresEtapa((prev) => ({ ...prev, [activeTab]: true }));
+      return;
+    }
+    setMostrarErroresEtapa((prev) => ({ ...prev, [activeTab]: false }));
     updateStudyDeEtapa(activeTab, {
       etapaMaxima: numero,
       estado: estadoDesdeEtapa(numero, study.finalizado),
@@ -904,12 +914,12 @@ export default function App() {
         )}
         {/* Confirma la etapa activa y desbloquea la siguiente en el sidebar. Solo el dueño
             o un editor compartido pueden mover el candado — con solo lectura no hay nada
-            que confirmar. La etapa 1 exige los 5 campos obligatorios de Contribuyente y la
-            4 la actividad económica específica del Motor de Comparables; la 2 exige además
-            la hoja de préstamos, pero solo en estudios de tipo préstamo — en estándar y
-            segmentación nunca exigió nada. Las demás se habilitan siempre, todavía sin
-            validar campos propios. La etapa 6 (informe) no pasa por aquí: tiene su botón
-            "Finalizar" en el header. */}
+            que confirmar. El botón está SIEMPRE habilitado: al hacer clic, `validarEtapa`
+            dice qué falta (la 1 los 5 campos de Contribuyente, la 2 la hoja de préstamos
+            solo en estudios de tipo préstamo, la 4 la actividad económica y, en préstamo,
+            las tasas; las demás no exigen nada) y, si falta algo, no confirma y lo señala
+            en rojo en la pantalla activa en vez de avanzar. La etapa 6 (informe) no pasa
+            por aquí: tiene su botón "Finalizar" en el header. */}
         {activeStudyId && (!estudioAjeno || estudioAjeno.rol === ROL_EDITOR) && (() => {
           const numero = NUMERO_ETAPA[activeTab];
           if (!numero || numero >= 6) return null;
@@ -917,23 +927,23 @@ export default function App() {
           if (numero <= etapaMaxima) {
             return <span className="text-emerald-600 dark:text-emerald-500 font-semibold">✓ Etapa confirmada</span>;
           }
-          const habilitada = numero === 1 ? contribuyenteCompleto(study)
-            : numero === 2 && study.tipo_estudio === 'prestamo' ? operacionesPrestamoCompleto(study)
-            : numero === 4 ? motorComparableCompleto(study)
-            : true;
+          const resultado = validarEtapa(numero, study);
+          const mostrarErrores = !!mostrarErroresEtapa[activeTab] && !resultado.ok;
           return (
-            <button
-              onClick={confirmarEtapaActual}
-              disabled={!habilitada}
-              title={habilitada
-                ? 'Confirmar esta etapa y desbloquear la siguiente'
-                : 'Completa los campos obligatorios (*) para continuar'}
-              className={habilitada
-                ? 'px-2 py-0.5 rounded border border-emerald-500 bg-emerald-500 text-white hover:bg-emerald-600'
-                : 'px-2 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 text-zinc-400 cursor-not-allowed'}
-            >
-              Confirmar etapa
-            </button>
+            <>
+              <button
+                onClick={confirmarEtapaActual}
+                title="Confirmar esta etapa y desbloquear la siguiente"
+                className="px-2 py-0.5 rounded border border-emerald-500 bg-emerald-500 text-white hover:bg-emerald-600"
+              >
+                Confirmar etapa
+              </button>
+              {mostrarErrores && (
+                <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                  Falta: {listarFaltantes(numero, resultado.faltantes).join(', ')}
+                </span>
+              )}
+            </>
           );
         })()}
         {activeStudyId && (
@@ -1018,16 +1028,19 @@ export default function App() {
             && vistasMontadas.tabs.map(tab => (
             <div key={tab} style={{ display: tab === tabCanonica(activeTab) ? undefined : 'none' }}>
               {tab === 'contribuyente' && (
-                <DatosContribuyente study={study} updateStudy={(f) => updateStudyDeEtapa('contribuyente', f)} />
+                <DatosContribuyente study={study} updateStudy={(f) => updateStudyDeEtapa('contribuyente', f)}
+                  mostrarErrores={!!mostrarErroresEtapa.contribuyente} />
               )}
               {tab === 'Operaciones' && (
-                <IngestaOperaciones study={study} updateStudy={(f) => updateStudyDeEtapa('Operaciones', f)} />
+                <IngestaOperaciones study={study} updateStudy={(f) => updateStudyDeEtapa('Operaciones', f)}
+                  mostrarErrores={!!mostrarErroresEtapa.Operaciones} />
               )}
               {tab === 'Estados financieros' && (
                 <IngestaCifras study={study} updateStudy={(f) => updateStudyDeEtapa('Estados financieros', f)} />
               )}
               {tab === 'comparables' && (
-                <MotorComparables study={study} updateStudy={(f) => updateStudyDeEtapa('comparables', f)} estudioId={activeStudyId} usuario={usuario} />
+                <MotorComparables study={study} updateStudy={(f) => updateStudyDeEtapa('comparables', f)} estudioId={activeStudyId} usuario={usuario}
+                  mostrarErrores={!!mostrarErroresEtapa.comparables} />
               )}
               {tab === 'auditoria' && (
                 <AuditoriaNorma study={study} />

@@ -6,9 +6,10 @@ import { avisoIdentificacionVinculado } from '../services/cotejoVinculado';
 import {
   umbralOperacionAdicional, tieneOperacionAdicional, montoOperacionAdicional,
 } from '../services/tablasOperaciones';
+import { evaluarSeleccionPorUmbral } from '../services/seleccionOperacionUmbral';
 import { operacionesPrestamoCompleto } from '../services/flujoEstudio';
 
-export default function IngestaOperaciones({ study, updateStudy }) {
+export default function IngestaOperaciones({ study, updateStudy, mostrarErrores }) {
   const [loadingExcel, setLoadingExcel] = useState(false);
   const [excelMsg, setExcelMsg] = useState('');
   const [fileName, setFileName] = useState('');
@@ -53,14 +54,40 @@ export default function IngestaOperaciones({ study, updateStudy }) {
       const res = await parseExcelOperations(file);
       if (res && res.vinc && (res.monto || res.t_s)) {
         const valMonto = res.monto || res.t_s;
+
+        /* El archivo puede traer, para el mismo vinculado, un tipo de operación de
+           ingreso Y uno o varios de egreso (p. ej. un ingreso pequeño por arrendamientos
+           junto a un egreso grande por servicios). `res.vinc`/`res.monto` siguen con la
+           prioridad fija de `parseExcelOperations` (ingreso gana si existe), que no es
+           el criterio correcto: lo que decide si una operación entra al Informe Local es
+           si supera los 45.000 UVT del año gravable (10.000 UVT con paraísos fiscales,
+           art. 260-5 E.T. y Decreto 2120 de 2017), sin importar si es ingreso o egreso.
+           No aplica a préstamo: ese tipo de estudio ignora `vinc_tipo` a propósito
+           (`conceptoDeOperacion`) y ya filtra su propia contraparte más arriba. */
+        const seleccionUmbral = study.tipo_estudio === 'prestamo'
+          ? null
+          : evaluarSeleccionPorUmbral({
+            candidatas: res.operacionesCandidatas,
+            anio: study.anio,
+            actual: { clase: res.egreso ? 'egreso' : 'ingreso', tipo: res.vinc_tipo },
+          });
+        const operacionElegida = seleccionUmbral && seleccionUmbral.operacion;
+
+        const vinc = operacionElegida ? operacionElegida.vinc : res.vinc;
+        const vinc_id = operacionElegida ? operacionElegida.vinc_id : res.vinc_id;
+        const pais_vinc = operacionElegida ? operacionElegida.pais : res.pais_vinc;
+        const vinc_tipo = operacionElegida ? operacionElegida.tipo : res.vinc_tipo;
+        const monto = operacionElegida ? operacionElegida.monto : valMonto;
+        const egreso = operacionElegida ? operacionElegida.clase === 'egreso' : (res.egreso || false);
+
         updateStudy({
-          vinc: res.vinc,
-          vinc_id: res.vinc_id,
-          pais_vinc: res.pais_vinc,
-          vinc_tipo: res.vinc_tipo,
-          monto: valMonto,
-          monto_operacion: valMonto,
-          egreso: res.egreso || false,
+          vinc,
+          vinc_id,
+          pais_vinc,
+          vinc_tipo,
+          monto,
+          monto_operacion: monto,
+          egreso,
           /* La sección «4. Información adicional» del formato (códigos DIAN 61 a 63). Se
              guarda tal como vino, supere o no el umbral: el dato está en el archivo del
              contribuyente y quien revise el estudio tiene que poder verlo. Quién decide si
@@ -68,6 +95,16 @@ export default function IngestaOperaciones({ study, updateStudy }) {
              Se escribe siempre —también cuando es `null`— para que cargar un archivo sin la
              sección borre la del archivo anterior en vez de dejarla pegada al estudio. */
           operacionAdicional: res.operacionAdicional || null,
+          /* Todos los tipos de operación que superan el umbral (45.000/10.000 UVT), de
+             ingreso y de egreso juntos — no solo la principal. `filasOperacionesDeIngreso`
+             (tablasOperaciones.js) los publica TODOS en la Tabla 1 cuando hay más de uno;
+             con 0 o 1 no cambia nada (esa tabla sigue leyendo los campos editables de
+             arriba). Se escribe siempre —también `null`— por lo mismo que
+             `operacionAdicional`: que un Excel nuevo sin varios calificantes borre los de
+             la carga anterior. No aplica a préstamo, que es monotemático por diseño. */
+          operacionesUmbral: (study.tipo_estudio !== 'prestamo' && seleccionUmbral)
+            ? seleccionUmbral.calificantes
+            : null,
           /* Solo para estudios de tipo préstamo: el parser lee la hoja de préstamos sin
              importar el tipo de estudio, pero guardarla siempre expondría datos de
              préstamo en un estudio estándar que nunca los va a usar. `res.prestamos || null`
@@ -82,7 +119,7 @@ export default function IngestaOperaciones({ study, updateStudy }) {
         if (res.contrapartes > 1) {
           avisos.push(
             `⚠ el archivo trae ${res.contrapartes} contrapartes distintas y el estudio guarda una sola ` +
-            `(${res.vinc}): revise el vinculado y el monto antes de generar el informe`
+            `(${vinc}): revise el vinculado y el monto antes de generar el informe`
           );
         }
         /* Misma razón social con varios NIT entre secciones. El estudio guarda un solo
@@ -94,19 +131,26 @@ export default function IngestaOperaciones({ study, updateStudy }) {
             `(${d.ids.join(', ')}): verifique cuál corresponde al vinculado del informe`
           );
         });
-        /* Los egresos son de otro formato (1001) y por eso no se suman, pero callarlo hacía
-           que el usuario viera un total menor al del archivo sin explicación. */
+        /* Los egresos son de otro formato (1001) y por eso `rows`/`monto` no los suma,
+           pero callarlo hacía que el usuario viera un total menor al del archivo sin
+           explicación. No se muestra cuando la selección por umbral de abajo ya corrigió
+           el estudio a una operación de egreso: ahí el egreso no se descartó, se usó. */
         const egresos = res.egresosDescartados;
-        if (egresos && egresos.filas > 0) {
+        if (egresos && egresos.filas > 0 && egreso !== true) {
           avisos.push(
             `⚠ se descartaron ${egresos.filas} ${egresos.filas === 1 ? 'operación' : 'operaciones'} de egreso ` +
             `por COP $ ${fmt(egresos.monto)}: el estudio solo suma las operaciones de ingreso`
           );
         }
+        /* El umbral de 45.000/10.000 UVT decide cuál tipo de operación va al Informe
+           Local, sin importar si es ingreso o egreso (ver comentario de más arriba). */
+        if (seleccionUmbral && seleccionUmbral.aviso) {
+          avisos.push(seleccionUmbral.aviso);
+        }
         /* El parser ya no rellena el tipo con «Otros servicios (07)» cuando el archivo no
            lo trae, así que aquí puede llegar vacío. Decirlo es la mitad del trabajo: la
            Tabla 1 del informe saldrá con el concepto en blanco y hay que completarlo. */
-        if (!res.vinc_tipo) {
+        if (!vinc_tipo) {
           avisos.push(
             '⚠ el archivo no trae el tipo de operación (columna «Tipo de operación»): ' +
             'el concepto de la Tabla 1 saldrá en blanco, complételo antes de radicar'
@@ -148,8 +192,8 @@ export default function IngestaOperaciones({ study, updateStudy }) {
           }
         }
         const aviso = avisos.length ? ' · ' + avisos.join(' · ') : '';
-        const concepto = res.vinc_tipo || 'sin tipo de operación';
-        setExcelMsg(`✅ Operaciones procesadas con éxito: ${concepto} por COP $ ${fmt(valMonto)}${aviso}`);
+        const concepto = vinc_tipo || 'sin tipo de operación';
+        setExcelMsg(`✅ Operaciones procesadas con éxito: ${concepto} por COP $ ${fmt(monto)}${aviso}`);
       } else if (study.tipo_estudio === 'prestamo' && res && res.prestamos && res.prestamos.length) {
         /* Excel de un estudio préstamo con solo la hoja de desembolsos, sin una operación de
            vinculados en la hoja genérica (p. ej. los intereses del préstamo todavía no se
@@ -185,15 +229,19 @@ export default function IngestaOperaciones({ study, updateStudy }) {
               poder confirmarla y avanzar (ver `operacionesPrestamoCompleto` en
               flujoEstudio.js y el botón "Confirmar etapa" en App.jsx). En estándar y
               segmentación esta etapa nunca exigió nada, así que aquí no se muestra nada. */}
-          {study.tipo_estudio === 'prestamo' && (
-            <p className={`text-xs font-semibold mt-1 ${
-              operacionesPrestamoCompleto(study)
-                ? 'text-emerald-600 dark:text-emerald-500'
-                : 'text-amber-600 dark:text-amber-500'
-            }`}>
-              Datos de préstamo* — obligatorios para avanzar a la siguiente etapa
-            </p>
-          )}
+          {study.tipo_estudio === 'prestamo' && (() => {
+            const { ok: operacionesOk } = operacionesPrestamoCompleto(study);
+            const marcar = mostrarErrores && !operacionesOk;
+            return (
+              <p className={`text-xs font-semibold mt-1 ${
+                operacionesOk
+                  ? 'text-emerald-600 dark:text-emerald-500'
+                  : marcar ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-500'
+              }`}>
+                Datos de préstamo* — obligatorios para avanzar a la siguiente etapa
+              </p>
+            );
+          })()}
         </div>
         {fileName && (
           <span className="text-xs bg-[#0FA3A1]/10 text-[#0FA3A1] font-semibold px-3 py-1.5 rounded-full flex items-center gap-1.5">
@@ -205,7 +253,11 @@ export default function IngestaOperaciones({ study, updateStudy }) {
 
       {/* Recuadro de Carga de Archivo */}
       <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-4">
-        <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-xl p-6 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30">
+        <div className={`border-2 border-dashed rounded-xl p-6 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30 ${
+          mostrarErrores && study.tipo_estudio === 'prestamo' && !operacionesPrestamoCompleto(study).ok
+            ? 'border-rose-400 dark:border-rose-700'
+            : 'border-zinc-200 dark:border-zinc-800'
+        }`}>
           <input
             type="file"
             accept=".xlsx,.xls"

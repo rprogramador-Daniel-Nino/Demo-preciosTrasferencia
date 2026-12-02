@@ -4,6 +4,7 @@ import {
   NUMERO_ETAPA, TOTAL_ETAPAS, CAMPOS_OBLIGATORIOS_CONTRIBUYENTE,
   contribuyenteCompleto, CAMPOS_OBLIGATORIOS_MOTOR_COMPARABLES, motorComparableCompleto,
   operacionesPrestamoCompleto, prestamoTasasCompleto,
+  VALIDADORES_ETAPA, validarEtapa, listarFaltantes,
   estadoDesdeEtapa, etapaAlcanzable, etapaMaximaEfectiva,
 } from './flujoEstudio.js';
 
@@ -24,6 +25,12 @@ const TASAS_COMPLETAS = {
   },
 };
 
+/* Dirección "activo" (el contribuyente otorga el préstamo): un vinculado del exterior
+   recibe. `direccionPrestamoEstudio` la deriva de `prestamos[0].recibe/otorga` contra `ent`. */
+const PRESTAMO_ACTIVO_UNA_FECHA = [
+  { fechaPacto: '2022-07-07', otorga: 'Autoland S.A.S.', recibe: 'Vinculado Exterior' },
+];
+
 test('NUMERO_ETAPA enumera las 6 etapas del sidebar en el mismo orden en que aparecen', () => {
   /* Layout.jsx numera sus botones "1. Contribuyente" ... "6. Generador Word": este mapa es
      la fuente de verdad que evita que el candado y el sidebar se desincronicen si alguien
@@ -39,7 +46,8 @@ test('contribuyenteCompleto exige los 5 campos que llevan asterisco en el formul
   const completo = {
     tipo_estudio: 'estandar', ent: 'Acme S.A.S.', nit: '900123456', anio: 2025, ciiu: '6201',
   };
-  assert.strictEqual(contribuyenteCompleto(completo), true);
+  assert.strictEqual(contribuyenteCompleto(completo).ok, true);
+  assert.deepStrictEqual(contribuyenteCompleto(completo).faltantes, []);
   assert.deepStrictEqual(CAMPOS_OBLIGATORIOS_CONTRIBUYENTE, ['tipo_estudio', 'ent', 'nit', 'anio', 'ciiu']);
 });
 
@@ -47,68 +55,78 @@ test('contribuyenteCompleto falla si falta cualquiera de los 5 campos obligatori
   const base = { tipo_estudio: 'estandar', ent: 'Acme S.A.S.', nit: '900123456', anio: 2025, ciiu: '6201' };
   for (const campo of CAMPOS_OBLIGATORIOS_CONTRIBUYENTE) {
     const conUnoVacio = { ...base, [campo]: campo === 'anio' ? 0 : '' };
-    assert.strictEqual(contribuyenteCompleto(conUnoVacio), false, `debe fallar sin ${campo}`);
+    const r = contribuyenteCompleto(conUnoVacio);
+    assert.strictEqual(r.ok, false, `debe fallar sin ${campo}`);
+    assert.deepStrictEqual(r.faltantes.map((f) => f.campo), [campo], `debe listar solo ${campo}`);
   }
+});
+
+test('contribuyenteCompleto lista cada campo vacío por separado, con etiqueta legible', () => {
+  const r = contribuyenteCompleto({ tipo_estudio: 'estandar', ent: '', nit: '', anio: 2025, ciiu: '6201' });
+  assert.strictEqual(r.ok, false);
+  assert.deepStrictEqual(r.faltantes.map((f) => f.campo), ['ent', 'nit']);
+  assert.ok(r.faltantes.every((f) => typeof f.etiqueta === 'string' && f.etiqueta.length > 0));
 });
 
 test('contribuyenteCompleto ignora espacios en blanco disfrazando un campo vacío', () => {
   /* Sin trim(), " " pasaría el botón "Confirmar etapa" a verde con la Razón Social vacía. */
-  assert.strictEqual(
-    contribuyenteCompleto({ tipo_estudio: 'estandar', ent: '   ', nit: '900123456', anio: 2025, ciiu: '6201' }),
-    false,
-  );
+  const r = contribuyenteCompleto({ tipo_estudio: 'estandar', ent: '   ', nit: '900123456', anio: 2025, ciiu: '6201' });
+  assert.strictEqual(r.ok, false);
+  assert.deepStrictEqual(r.faltantes.map((f) => f.campo), ['ent']);
 });
 
 test('contribuyenteCompleto es falso sin estudio', () => {
-  assert.strictEqual(contribuyenteCompleto(null), false);
-  assert.strictEqual(contribuyenteCompleto(undefined), false);
+  assert.strictEqual(contribuyenteCompleto(null).ok, false);
+  assert.strictEqual(contribuyenteCompleto(undefined).ok, false);
 });
 
 test('motorComparableCompleto exige la actividad económica específica', () => {
   assert.deepStrictEqual(CAMPOS_OBLIGATORIOS_MOTOR_COMPARABLES, ['actividad_especifica']);
-  assert.strictEqual(motorComparableCompleto({ actividad_especifica: 'Desarrollo de software' }), true);
+  const r = motorComparableCompleto({ actividad_especifica: 'Desarrollo de software' });
+  assert.strictEqual(r.ok, true);
+  assert.deepStrictEqual(r.faltantes.campos, []);
+  assert.strictEqual(r.faltantes.prestamoTasas, null);
 });
 
 test('motorComparableCompleto falla sin actividad económica específica, con espacios o sin estudio', () => {
-  assert.strictEqual(motorComparableCompleto({ actividad_especifica: '' }), false);
-  assert.strictEqual(motorComparableCompleto({ actividad_especifica: '   ' }), false);
-  assert.strictEqual(motorComparableCompleto({}), false);
-  assert.strictEqual(motorComparableCompleto(null), false);
+  assert.strictEqual(motorComparableCompleto({ actividad_especifica: '' }).ok, false);
+  assert.strictEqual(motorComparableCompleto({ actividad_especifica: '   ' }).ok, false);
+  assert.strictEqual(motorComparableCompleto({}).ok, false);
+  assert.strictEqual(motorComparableCompleto(null).ok, false);
 });
 
 test('motorComparableCompleto para estándar/segmentación sigue exigiendo solo actividad_especifica', () => {
   /* No se rompe el comportamiento actual: sin tipo_estudio === 'prestamo', nunca se exige
      prestamoTasasCompleto. */
-  assert.strictEqual(motorComparableCompleto({ actividad_especifica: 'Desarrollo de software' }), true);
+  assert.strictEqual(motorComparableCompleto({ actividad_especifica: 'Desarrollo de software' }).ok, true);
   assert.strictEqual(
-    motorComparableCompleto({ tipo_estudio: 'estandar', actividad_especifica: 'Desarrollo de software' }),
+    motorComparableCompleto({ tipo_estudio: 'estandar', actividad_especifica: 'Desarrollo de software' }).ok,
     true,
   );
 });
 
 test('motorComparableCompleto en préstamo exige también las tasas completas', () => {
-  assert.strictEqual(motorComparableCompleto({ ...PRESTAMO_BASE, prestamos: PRESTAMOS_DOS_FECHAS }), false);
+  assert.strictEqual(motorComparableCompleto({ ...PRESTAMO_BASE, prestamos: PRESTAMOS_DOS_FECHAS }).ok, false);
   assert.strictEqual(
     motorComparableCompleto({
       ...PRESTAMO_BASE, prestamos: PRESTAMOS_DOS_FECHAS, tasasPrestamo: TASAS_COMPLETAS,
-    }),
+    }).ok,
     true,
   );
 });
 
 test('motorComparableCompleto en préstamo sigue exigiendo actividad_especifica', () => {
-  assert.strictEqual(
-    motorComparableCompleto({
-      tipo_estudio: 'prestamo', prestamos: PRESTAMOS_DOS_FECHAS, tasasPrestamo: TASAS_COMPLETAS,
-    }),
-    false,
-  );
+  const r = motorComparableCompleto({
+    tipo_estudio: 'prestamo', prestamos: PRESTAMOS_DOS_FECHAS, tasasPrestamo: TASAS_COMPLETAS,
+  });
+  assert.strictEqual(r.ok, false);
+  assert.deepStrictEqual(r.faltantes.campos.map((f) => f.campo), ['actividad_especifica']);
 });
 
 test('prestamoTasasCompleto: falso sin tasasPrestamo, o con riesgoPais sin llenar', () => {
-  assert.strictEqual(prestamoTasasCompleto({ prestamos: PRESTAMOS_DOS_FECHAS }), false);
+  assert.strictEqual(prestamoTasasCompleto({ prestamos: PRESTAMOS_DOS_FECHAS }).ok, false);
   assert.strictEqual(
-    prestamoTasasCompleto({ prestamos: PRESTAMOS_DOS_FECHAS, tasasPrestamo: { porFecha: TASAS_COMPLETAS.porFecha } }),
+    prestamoTasasCompleto({ prestamos: PRESTAMOS_DOS_FECHAS, tasasPrestamo: { porFecha: TASAS_COMPLETAS.porFecha } }).ok,
     false,
   );
 });
@@ -124,14 +142,16 @@ test('prestamoTasasCompleto: falso si a alguna fecha le falta cualquiera de las 
       },
     },
   };
-  assert.strictEqual(prestamoTasasCompleto(incompleto), false);
+  const r = prestamoTasasCompleto(incompleto);
+  assert.strictEqual(r.ok, false);
+  assert.deepStrictEqual(r.faltantes.porFecha['2022-07-07'], ['sofr']);
 });
 
 test('prestamoTasasCompleto: verdadero con todas las fechas llenas', () => {
-  assert.strictEqual(
-    prestamoTasasCompleto({ prestamos: PRESTAMOS_DOS_FECHAS, tasasPrestamo: TASAS_COMPLETAS }),
-    true,
-  );
+  const r = prestamoTasasCompleto({ prestamos: PRESTAMOS_DOS_FECHAS, tasasPrestamo: TASAS_COMPLETAS });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.faltantes.riesgoPais, false);
+  assert.deepStrictEqual(r.faltantes.porFecha, {});
 });
 
 test('prestamoTasasCompleto: no exige sofr si la única fecha de pacto es anterior a abril de 2018', () => {
@@ -142,22 +162,110 @@ test('prestamoTasasCompleto: no exige sofr si la única fecha de pacto es anteri
       porFecha: { '2015-01-15': { prime: { valor: 3 }, tmc: { valor: 2 }, moodys: { valor: 1 } } },
     },
   };
-  assert.strictEqual(prestamoTasasCompleto(prestamoViejo), true);
+  assert.strictEqual(prestamoTasasCompleto(prestamoViejo).ok, true);
 });
 
 test('prestamoTasasCompleto: falso sin estudio', () => {
-  assert.strictEqual(prestamoTasasCompleto(null), false);
+  assert.strictEqual(prestamoTasasCompleto(null).ok, false);
+});
+
+test('prestamoTasasCompleto: préstamo activo no exige Riesgo País y pide PRIME/CIRR/LIBOR, no TMC/SOFR', () => {
+  /* Bug original reportado: en un préstamo donde el contribuyente otorga el dinero
+     (dirección "activo"), el input de Riesgo País queda deshabilitado a propósito
+     (PrestamoTasas.jsx) y el trío real pedido es PRIME+CIRR+LIBOR — no TMC/SOFR. Antes de
+     este fix, `prestamoTasasCompleto` pedía igual el Riesgo País (que el usuario no podía
+     llenar) y miraba TMC/SOFR en vez de CIRR/LIBOR, así que el candado nunca se abría. */
+  const estudio = {
+    tipo_estudio: 'prestamo',
+    ent: 'Autoland S.A.S.',
+    prestamos: PRESTAMO_ACTIVO_UNA_FECHA,
+    tasasPrestamo: {
+      porFecha: {
+        '2022-07-07': {
+          prime: { valor: 4.75 }, cirr: { valor: 2.1 }, libor: { valor: 1.2 }, moodys: { valor: 1.19 },
+        },
+      },
+    },
+  };
+  const r = prestamoTasasCompleto(estudio);
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.faltantes.riesgoPais, false);
+  assert.deepStrictEqual(r.faltantes.porFecha, {});
+});
+
+test('prestamoTasasCompleto: préstamo activo con solo TMC/SOFR llenos sigue incompleto (pide CIRR/LIBOR)', () => {
+  const estudio = {
+    tipo_estudio: 'prestamo',
+    ent: 'Autoland S.A.S.',
+    prestamos: PRESTAMO_ACTIVO_UNA_FECHA,
+    tasasPrestamo: {
+      porFecha: {
+        '2022-07-07': {
+          prime: { valor: 4.75 }, tmc: { valor: 7.5 }, sofr: { valor: 1.1 }, moodys: { valor: 1.19 },
+        },
+      },
+    },
+  };
+  const r = prestamoTasasCompleto(estudio);
+  assert.strictEqual(r.ok, false);
+  assert.deepStrictEqual(r.faltantes.porFecha['2022-07-07'].slice().sort(), ['cirr', 'libor']);
 });
 
 test('operacionesPrestamoCompleto exige al menos una fila de préstamo detectada', () => {
-  assert.strictEqual(operacionesPrestamoCompleto({ prestamos: [{ otorga: 'Acme' }] }), true);
+  const r = operacionesPrestamoCompleto({ prestamos: [{ otorga: 'Acme' }] });
+  assert.strictEqual(r.ok, true);
+  assert.deepStrictEqual(r.faltantes, []);
 });
 
 test('operacionesPrestamoCompleto falla sin préstamos, con arreglo vacío, null o sin estudio', () => {
-  assert.strictEqual(operacionesPrestamoCompleto({ prestamos: [] }), false);
-  assert.strictEqual(operacionesPrestamoCompleto({ prestamos: null }), false);
-  assert.strictEqual(operacionesPrestamoCompleto({}), false);
-  assert.strictEqual(operacionesPrestamoCompleto(null), false);
+  for (const study of [{ prestamos: [] }, { prestamos: null }, {}, null]) {
+    const r = operacionesPrestamoCompleto(study);
+    assert.strictEqual(r.ok, false);
+    assert.deepStrictEqual(r.faltantes.map((f) => f.campo), ['prestamos']);
+  }
+});
+
+test('VALIDADORES_ETAPA solo tiene entradas para las etapas con requisitos (1, 2, 4)', () => {
+  assert.deepStrictEqual(Object.keys(VALIDADORES_ETAPA).map(Number).sort(), [1, 2, 4]);
+});
+
+test('validarEtapa: etapas sin validador (3 y 5) siempre están ok, cualquiera sea el estudio', () => {
+  assert.strictEqual(validarEtapa(3, {}).ok, true);
+  assert.strictEqual(validarEtapa(5, null).ok, true);
+});
+
+test('validarEtapa: la etapa 2 solo exige la hoja de préstamos en estudios de tipo préstamo', () => {
+  assert.strictEqual(validarEtapa(2, { tipo_estudio: 'estandar' }).ok, true);
+  assert.strictEqual(validarEtapa(2, { tipo_estudio: 'prestamo', prestamos: [] }).ok, false);
+  assert.strictEqual(validarEtapa(2, { tipo_estudio: 'prestamo', prestamos: [{ otorga: 'Acme' }] }).ok, true);
+});
+
+test('validarEtapa: la etapa 1 delega en contribuyenteCompleto y la 4 en motorComparableCompleto', () => {
+  assert.strictEqual(validarEtapa(1, {}).ok, false);
+  assert.strictEqual(validarEtapa(4, {}).ok, false);
+  assert.strictEqual(
+    validarEtapa(1, { tipo_estudio: 'estandar', ent: 'Acme S.A.S.', nit: '900123456', anio: 2025, ciiu: '6201' }).ok,
+    true,
+  );
+});
+
+test('listarFaltantes: etapa 1 devuelve las etiquetas de los campos vacíos', () => {
+  const { faltantes } = contribuyenteCompleto({ tipo_estudio: 'estandar', ent: '', nit: '', anio: 2025, ciiu: '6201' });
+  const textos = listarFaltantes(1, faltantes);
+  assert.strictEqual(textos.length, 2);
+  assert.ok(textos.every((t) => typeof t === 'string' && t.length > 0));
+});
+
+test('listarFaltantes: etapa 4 en préstamo junta el texto de actividad y de tasas en un solo arreglo', () => {
+  const { faltantes } = motorComparableCompleto({
+    tipo_estudio: 'prestamo', prestamos: PRESTAMOS_DOS_FECHAS, tasasPrestamo: { porFecha: TASAS_COMPLETAS.porFecha },
+  });
+  const textos = listarFaltantes(4, faltantes);
+  assert.ok(textos.length > 1, 'debe incluir tanto actividad_especifica como lo que falte de tasas');
+});
+
+test('listarFaltantes: sin faltantes (null) devuelve un arreglo vacío', () => {
+  assert.deepStrictEqual(listarFaltantes(3, null), []);
 });
 
 test('estadoDesdeEtapa: sin ninguna etapa confirmada el estudio es un borrador', () => {

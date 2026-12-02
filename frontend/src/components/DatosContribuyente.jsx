@@ -6,8 +6,12 @@ import { mensajeAccionistas, mensajeDocumentoIdentidad } from '../services/mensa
 import { resolverComposicionAccionaria } from '../services/tablasContribuyente';
 import { fmt } from '../utils/calculations';
 import { registrarUsoIA } from '../services/gastoIA';
+import { contribuyenteCompleto } from '../services/flujoEstudio';
 
-export default function DatosContribuyente({ study, updateStudy }) {
+const CLASE_INPUT_NORMAL = 'bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100';
+const CLASE_INPUT_FALTANTE = 'bg-[#ffffff] dark:bg-[#09090b] border border-rose-400 dark:border-rose-700 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-rose-500/50 focus:border-rose-500 text-zinc-950 dark:text-zinc-100';
+
+export default function DatosContribuyente({ study, updateStudy, mostrarErrores }) {
   const [loadingRut, setLoadingRut] = useState(false);
   const [loadingCamara, setLoadingCamara] = useState(false);
   const [loadingAccionistas, setLoadingAccionistas] = useState(false);
@@ -21,6 +25,11 @@ export default function DatosContribuyente({ study, updateStudy }) {
   const handleFieldChange = (key, value) => {
     updateStudy({ [key]: value });
   };
+
+  const { faltantes: faltantesContribuyente } = contribuyenteCompleto(study);
+  const claseInput = (campo) => (mostrarErrores && faltantesContribuyente.some((f) => f.campo === campo)
+    ? CLASE_INPUT_FALTANTE
+    : CLASE_INPUT_NORMAL);
 
   /* TODA lectura termina en un mensaje, y el mensaje lo decide `mensajesIngesta.js`.
      Antes esto solo hablaba en dos ramas —éxito con datos, o excepción— y dejaba muda la
@@ -125,7 +134,7 @@ export default function DatosContribuyente({ study, updateStudy }) {
               <select
                 value={study.tipo_estudio || 'estandar'}
                 onChange={(e) => handleFieldChange('tipo_estudio', e.target.value)}
-                className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100"
+                className={claseInput('tipo_estudio')}
               >
                 <option value="estandar">Estándar</option>
                 <option value="prestamo">Préstamo</option>
@@ -140,7 +149,7 @@ export default function DatosContribuyente({ study, updateStudy }) {
                 value={study.ent || ''}
                 onChange={(e) => handleFieldChange('ent', e.target.value)}
                 placeholder="Razón Social Completa"
-                className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100"
+                className={claseInput('ent')}
               />
             </div>
 
@@ -151,7 +160,7 @@ export default function DatosContribuyente({ study, updateStudy }) {
                 value={study.nit || ''}
                 onChange={(e) => handleFieldChange('nit', e.target.value)}
                 placeholder="Ej: 900.123.456-7"
-                className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100"
+                className={claseInput('nit')}
               />
             </div>
 
@@ -162,7 +171,7 @@ export default function DatosContribuyente({ study, updateStudy }) {
                 value={study.anio || ''}
                 onChange={(e) => handleFieldChange('anio', e.target.value)}
                 placeholder="Ej: 2025"
-                className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100"
+                className={claseInput('anio')}
               />
             </div>
 
@@ -173,7 +182,7 @@ export default function DatosContribuyente({ study, updateStudy }) {
                 value={study.ciiu || ''}
                 onChange={(e) => handleFieldChange('ciiu', e.target.value)}
                 placeholder="Código CIIU"
-                className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100"
+                className={claseInput('ciiu')}
               />
             </div>
           </div>

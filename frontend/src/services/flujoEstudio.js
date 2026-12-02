@@ -5,7 +5,8 @@
  * volver a editar una etapa ya confirmada revierte esa confirmación y las que le siguen.
  */
 
-import { serieDisponible } from './prestamoTasasCalculo.js';
+import { serieDisponible, trioDeDireccion, aplicaRiesgoPais, ETIQUETAS_SERIE } from './prestamoTasasCalculo.js';
+import { direccionPrestamoEstudio } from './tablasPrestamos.js';
 
 export const NUMERO_ETAPA = {
   contribuyente: 1,
@@ -22,13 +23,22 @@ export const TOTAL_ETAPAS = 6;
    Tipo de Estudio, Razón Social, NIT, Año Gravable, CIIU. */
 export const CAMPOS_OBLIGATORIOS_CONTRIBUYENTE = ['tipo_estudio', 'ent', 'nit', 'anio', 'ciiu'];
 
+const ETIQUETA_CAMPO_CONTRIBUYENTE = {
+  tipo_estudio: 'Tipo de Estudio',
+  ent: 'Razón Social',
+  nit: 'NIT',
+  anio: 'Año Gravable',
+  ciiu: 'Actividad Económica (CIIU)',
+};
+
 export function contribuyenteCompleto(study) {
-  if (!study) return false;
-  return CAMPOS_OBLIGATORIOS_CONTRIBUYENTE.every((campo) => {
-    const valor = study[campo];
-    if (campo === 'anio') return Number(valor) > 0;
-    return typeof valor === 'string' && valor.trim().length > 0;
-  });
+  const faltantes = CAMPOS_OBLIGATORIOS_CONTRIBUYENTE
+    .filter((campo) => {
+      const valor = study?.[campo];
+      return campo === 'anio' ? !(Number(valor) > 0) : !(typeof valor === 'string' && valor.trim().length > 0);
+    })
+    .map((campo) => ({ campo, etiqueta: ETIQUETA_CAMPO_CONTRIBUYENTE[campo] }));
+  return { ok: !!study && faltantes.length === 0, faltantes };
 }
 
 /* La actividad económica específica que detecta (o que edita a mano) el Motor de
@@ -62,35 +72,95 @@ function fechasPactoDirecto(study) {
   return fechas;
 }
 
+/* El trío de series y si aplica Riesgo País dependen de la dirección del préstamo
+   (`direccionPrestamoEstudio`, derivada de `prestamos[0]` contra `ent`): pasivo
+   (PRIME+SOFR+TMC, con Riesgo País) o activo (PRIME+CIRR+LIBOR, sin Riesgo País —
+   `PrestamoTasas.jsx` deshabilita ese input a propósito). Antes este candado pedía
+   siempre el trío y el Riesgo País de un préstamo pasivo, así que un préstamo activo
+   nunca lo podía abrir: el dato que pedía no se podía llenar. */
 export function prestamoTasasCompleto(study) {
-  if (!study || !valorDeTasaValido(study.tasasPrestamo?.riesgoPais?.valor)) return false;
-  return fechasPactoDirecto(study).every((fecha) => {
-    const t = study.tasasPrestamo?.porFecha?.[fecha];
-    if (!t) return false;
-    return ['prime', 'tmc', 'sofr']
-      .filter((serie) => serieDisponible(serie, fecha))
-      .every((serie) => valorDeTasaValido(t[serie]?.valor))
-      && valorDeTasaValido(t.moodys?.valor);
+  if (!study) return { ok: false, faltantes: { riesgoPais: false, porFecha: {} } };
+
+  const direccion = direccionPrestamoEstudio(study);
+  const trio = trioDeDireccion(direccion);
+  const riesgoPaisRequerido = aplicaRiesgoPais(direccion);
+  const riesgoPaisFalta = riesgoPaisRequerido && !valorDeTasaValido(study.tasasPrestamo?.riesgoPais?.valor);
+
+  const porFecha = {};
+  fechasPactoDirecto(study).forEach((fecha) => {
+    const t = study.tasasPrestamo?.porFecha?.[fecha] || {};
+    const seriesRequeridas = [...trio.filter((serie) => serieDisponible(serie, fecha)), 'moodys'];
+    const faltantesFecha = seriesRequeridas.filter((serie) => !valorDeTasaValido(t[serie]?.valor));
+    if (faltantesFecha.length) porFecha[fecha] = faltantesFecha;
   });
+
+  return { ok: !riesgoPaisFalta && Object.keys(porFecha).length === 0, faltantes: { riesgoPais: riesgoPaisFalta, porFecha } };
 }
 
+const ETIQUETA_ACTIVIDAD_ESPECIFICA = 'Actividad económica específica';
+
 export function motorComparableCompleto(study) {
-  if (!study) return false;
-  const actividadOk = CAMPOS_OBLIGATORIOS_MOTOR_COMPARABLES.every((campo) => {
-    const valor = study[campo];
-    return typeof valor === 'string' && valor.trim().length > 0;
-  });
-  if (!actividadOk) return false;
-  return study.tipo_estudio === 'prestamo' ? prestamoTasasCompleto(study) : true;
+  const actividadFalta = !(typeof study?.actividad_especifica === 'string' && study.actividad_especifica.trim().length > 0);
+  const campos = actividadFalta ? [{ campo: 'actividad_especifica', etiqueta: ETIQUETA_ACTIVIDAD_ESPECIFICA }] : [];
+
+  if (!study || study.tipo_estudio !== 'prestamo') {
+    return { ok: !!study && campos.length === 0, faltantes: { campos, prestamoTasas: null } };
+  }
+  const tasas = prestamoTasasCompleto(study);
+  return { ok: campos.length === 0 && tasas.ok, faltantes: { campos, prestamoTasas: tasas.faltantes } };
 }
 
 /* En un estudio de tipo préstamo, la etapa de Ingesta de Operaciones no se puede confirmar
    sin haber cargado la hoja de préstamos del Excel — es el único dato que sostiene la
    tabla "Préstamo con su vinculado" del informe. No aplica a estudios estándar/segmentación,
    donde esta etapa nunca exigió nada (ver el `numero === 2 && ...` en App.jsx). */
+const ETIQUETA_HOJA_PRESTAMOS = 'Hoja de préstamos (Excel), con al menos un registro';
+
 export function operacionesPrestamoCompleto(study) {
-  if (!study) return false;
-  return Array.isArray(study.prestamos) && study.prestamos.length > 0;
+  const ok = !!study && Array.isArray(study.prestamos) && study.prestamos.length > 0;
+  return { ok, faltantes: ok ? [] : [{ campo: 'prestamos', etiqueta: ETIQUETA_HOJA_PRESTAMOS }] };
+}
+
+/* Mapa central número de etapa → función de completitud: agregar un requisito a una etapa
+   nueva es agregar una entrada aquí, sin tocar el `if/else` que decidía esto antes en
+   App.jsx. Las etapas sin entrada (3 "Estados financieros", 5 "Auditoría Norma") nunca
+   exigieron nada y `validarEtapa` las deja pasar siempre — a propósito no están en este
+   mapa, para no repetir un `() => ({ok:true, faltantes:null})` por cada una. */
+export const VALIDADORES_ETAPA = {
+  1: contribuyenteCompleto,
+  2: (study) => (study?.tipo_estudio === 'prestamo' ? operacionesPrestamoCompleto(study) : { ok: true, faltantes: [] }),
+  4: motorComparableCompleto,
+};
+
+export function validarEtapa(numero, study) {
+  const validador = VALIDADORES_ETAPA[numero];
+  return validador ? validador(study) : { ok: true, faltantes: null };
+}
+
+function listarFaltantesPrestamoTasas(faltantes) {
+  const textos = [];
+  if (faltantes.riesgoPais) textos.push('Riesgo País');
+  Object.entries(faltantes.porFecha).forEach(([fecha, series]) => {
+    series.forEach((serie) => textos.push(`${ETIQUETAS_SERIE[serie]} (pacto ${fecha})`));
+  });
+  return textos;
+}
+
+const TEXTO_FALTANTES_POR_ETAPA = {
+  1: (faltantes) => faltantes.map((f) => f.etiqueta),
+  2: (faltantes) => faltantes.map((f) => f.etiqueta),
+  4: (faltantes) => [
+    ...faltantes.campos.map((f) => f.etiqueta),
+    ...(faltantes.prestamoTasas ? listarFaltantesPrestamoTasas(faltantes.prestamoTasas) : []),
+  ],
+};
+
+/** Aplana el `faltantes` (de forma propia por etapa) de `validarEtapa` a textos legibles,
+ *  para el banner "Falta: ..." junto al botón "Confirmar etapa". */
+export function listarFaltantes(numero, faltantes) {
+  if (!faltantes) return [];
+  const fn = TEXTO_FALTANTES_POR_ETAPA[numero];
+  return fn ? fn(faltantes) : [];
 }
 
 /* `finalizado` es una etiqueta manual y pegajosa (la pone el botón "Finalizar estudio"):

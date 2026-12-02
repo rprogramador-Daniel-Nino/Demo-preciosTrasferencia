@@ -24,6 +24,10 @@ export const FECHA_INICIO_SOFR = '2018-04-02';
    sustituirse en silencio por otra serie. */
 export const FECHA_FIN_LIBOR_USD = '2023-06-30';
 
+export const ETIQUETAS_SERIE = {
+  prime: 'PRIME', sofr: 'SOFR', tmc: 'TMC', cirr: 'CIRR', libor: 'LIBOR', moodys: "Moody's",
+};
+
 export function serieDisponible(serie, fechaIso) {
   if (serie === 'sofr') return !fechaIso || fechaIso >= FECHA_INICIO_SOFR;
   if (serie === 'libor') return !fechaIso || fechaIso <= FECHA_FIN_LIBOR_USD;

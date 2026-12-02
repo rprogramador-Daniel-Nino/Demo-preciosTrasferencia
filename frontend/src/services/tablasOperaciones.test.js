@@ -196,6 +196,63 @@ test('un estudio estándar no cambia: sigue usando vinc_tipo crudo y monto_opera
   assert.strictEqual(t.filas[0][3], '3.433.542.684');
 });
 
+/* ── Tabla 1, varios tipos de operación sobre el umbral (`operacionesUmbral`) ── */
+
+test('con operacionesUmbral, la tabla trae una fila por cada tipo de operación, no solo la principal', () => {
+  /* Caso real (Centros de Negocios Ofimio SAS, reportado 2026-12-01): «Otros servicios»
+     queda como operación principal (la de mayor monto, para el análisis económico), pero
+     el usuario pidió que TODO tipo que supere el umbral quede plasmado en la Tabla 1, no
+     solo el principal. `operacionesUmbral` trae a todos los calificantes de
+     `evaluarSeleccionPorUmbral`; esta tabla los publica todos, en vez de una sola fila. */
+  const t = filasOperacionesDeIngreso({
+    ...ESTUDIO,
+    egreso: true,
+    operacionesUmbral: [
+      { clase: 'egreso', tipo: 'Otros servicios (36)', monto: 4389217235, vinc: '3S LATAM', pais: 'USA' },
+      { clase: 'ingreso', tipo: 'Arrendamientos (14)', monto: 24999986, vinc: '3S LATAM', pais: 'USA' },
+    ],
+  });
+  assert.deepStrictEqual(t.filas, [
+    ['Otros servicios (36)', '3S LATAM', 'USA', '4.389.217.235'],
+    ['Arrendamientos (14)', '3S LATAM', 'USA', '24.999.986'],
+  ]);
+});
+
+test('con operacionesUmbral de una sola operación, sigue el camino de siempre (los campos editables del estudio, no el arreglo)', () => {
+  /* Con un solo tipo calificante, `vinc_tipo`/`vinc`/`monto_operacion` del estudio son la
+     fuente editable (la pantalla de ingesta los deja corregir a mano); `operacionesUmbral`
+     solo importa cuando hay más de un tipo que mostrar. Si esta tabla leyera el arreglo
+     también con uno solo, una corrección manual posterior a la carga del Excel dejaría de
+     verse en la Tabla 1. */
+  const t = filasOperacionesDeIngreso({
+    ...ESTUDIO,
+    operacionesUmbral: [
+      { clase: 'ingreso', tipo: 'VENTA SERVICIOS', monto: 3433542684, vinc: 'END GAME INTERACTIVE INC', pais: 'ESTADOS UNIDOS' },
+    ],
+  });
+  assert.deepStrictEqual(t.filas, [[
+    'VENTA SERVICIOS', 'END GAME INTERACTIVE INC', 'ESTADOS UNIDOS', '3.433.542.684',
+  ]]);
+});
+
+test('operacionesUmbral vacío no rompe nada: sigue el camino de siempre', () => {
+  const t = filasOperacionesDeIngreso({ ...ESTUDIO, operacionesUmbral: [] });
+  assert.strictEqual(t.filas[0][0], 'VENTA SERVICIOS');
+});
+
+test('en préstamo, operacionesUmbral no aplica: sigue con la fila canónica del catálogo', () => {
+  const t = filasOperacionesDeIngreso({
+    tipo_estudio: 'prestamo', vinc_tipo: 'INTERESES (42)',
+    vinc: 'Inversiones San Jeronimo SpA', pais_vinc: 'Chile',
+    prestamos: [{ interesesCOP: 100 }],
+    operacionesUmbral: [
+      { clase: 'egreso', tipo: 'Otros servicios (36)', monto: 999, vinc: 'OTRO', pais: 'OTRO' },
+    ],
+  });
+  assert.strictEqual(t.filas.length, 1);
+  assert.strictEqual(t.filas[0][0], 'Intereses sobre préstamos (42)');
+});
+
 /* ── Tabla 2. Operación analizar ── */
 
 test('la operación a analizar declara el tipo con su código', () => {

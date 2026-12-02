@@ -6,7 +6,7 @@ import {
   construirPromptTasasPrestamo, parsearRespuestaTasasPrestamo, fusionarTasasPrestamo,
   trocearFechas, combinarResultadosTasas,
 } from '../services/prestamoTasasPrompts';
-import { serieDisponible, trioDeDireccion, aplicaRiesgoPais } from '../services/prestamoTasasCalculo';
+import { serieDisponible, trioDeDireccion, aplicaRiesgoPais, ETIQUETAS_SERIE } from '../services/prestamoTasasCalculo';
 import {
   fechasPactoUnicas, filasTablaRangoIntercuartil, filasTablaTasasSeleccionadas,
   filasTablaAnalisisTasasAjustadas,
@@ -14,21 +14,24 @@ import {
 import { direccionPrestamoEstudio } from '../services/tablasPrestamos';
 import { prestamoTasasCompleto } from '../services/flujoEstudio';
 
-const ETIQUETA_SERIE = {
-  prime: 'PRIME', sofr: 'SOFR', tmc: 'TMC', cirr: 'CIRR', libor: 'LIBOR', moodys: "Moody's",
-};
+/* Un borde rojo completo y literal (nunca `border-${color}` interpolado — Tailwind no lo
+   reconoce) para marcar, al fallar "Confirmar etapa", el campo concreto que falta. */
+const CLASE_INPUT_NORMAL = 'bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm disabled:opacity-40 disabled:bg-zinc-100 dark:disabled:bg-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100';
+const CLASE_INPUT_FALTANTE = 'bg-[#ffffff] dark:bg-[#09090b] border border-rose-400 dark:border-rose-700 rounded-[8px] px-[12px] py-[8px] text-sm disabled:opacity-40 disabled:bg-zinc-100 dark:disabled:bg-zinc-900 focus:outline-none focus:ring-2 focus:ring-rose-500/50 focus:border-rose-500 text-zinc-950 dark:text-zinc-100';
+const CLASE_CELDA_NORMAL = 'bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[10px] py-[6px] text-sm disabled:opacity-40 disabled:bg-zinc-100 dark:disabled:bg-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 text-zinc-950 dark:text-zinc-100';
+const CLASE_CELDA_FALTANTE = 'bg-[#ffffff] dark:bg-[#09090b] border border-rose-400 dark:border-rose-700 rounded-[8px] px-[10px] py-[6px] text-sm disabled:opacity-40 disabled:bg-zinc-100 dark:disabled:bg-zinc-900 focus:outline-none focus:ring-2 focus:ring-rose-500/50 text-zinc-950 dark:text-zinc-100';
 
 /* El trío de tasas de referencia depende de la dirección del préstamo (pasivo: el
    contribuyente recibe, PRIME+SOFR+TMC; activo: el contribuyente otorga, PRIME+CIRR+LIBOR —
    ver prestamoTasasCalculo.js). Moody's acompaña a cualquier trío. */
 const seriesParaDireccion = (direccion) => [...trioDeDireccion(direccion), 'moodys']
-  .map((clave) => ({ clave, etiqueta: ETIQUETA_SERIE[clave] }));
+  .map((clave) => ({ clave, etiqueta: ETIQUETAS_SERIE[clave] }));
 
 /* Mismo criterio que `generarTablaOoxml`/`tablaHTML`: un porcentaje se muestra con 3
    decimales y coma, como ya lo hace el resto del informe para estas tasas. */
 const pct = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3).replace('.', ',') + ' %' : '—');
 
-export default function PrestamoTasas({ study, updateStudy }) {
+export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
   const [buscando, setBuscando] = useState(false);
   const [mensaje, setMensaje] = useState('');
   const [cargandoInformeAnterior, setCargandoInformeAnterior] = useState(false);
@@ -36,7 +39,7 @@ export default function PrestamoTasas({ study, updateStudy }) {
 
   const tasas = study.tasasPrestamo || { riesgoPais: {}, porFecha: {} };
   const fechas = fechasPactoUnicas(study);
-  const completo = prestamoTasasCompleto(study);
+  const { ok: completo, faltantes: faltantesTasas } = prestamoTasasCompleto(study);
   const direccion = direccionPrestamoEstudio(study);
   const trio = trioDeDireccion(direccion);
   const series = seriesParaDireccion(direccion);
@@ -128,7 +131,7 @@ export default function PrestamoTasas({ study, updateStudy }) {
         if (lotes.length > 1) {
           setMensaje(`Buscando tasas con Inteligencia Artificial... lote ${i + 1} de ${lotes.length}`);
         } else {
-          const nombresTrio = trio.map((s) => ETIQUETA_SERIE[s]).join(', ');
+          const nombresTrio = trio.map((s) => ETIQUETAS_SERIE[s]).join(', ');
           setMensaje(`Buscando ${nombresTrio}, Moody's y Riesgo País con Inteligencia Artificial...`);
         }
         const prompt = construirPromptTasasPrestamo(lotes[i], study.anio, trio);
@@ -223,7 +226,7 @@ export default function PrestamoTasas({ study, updateStudy }) {
               value={tasas.riesgoPais?.valor ?? ''}
               onChange={(e) => handleCambiarRiesgoPais(e.target.value)}
               placeholder="Ej: 2.845"
-              className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm disabled:opacity-40 disabled:bg-zinc-100 dark:disabled:bg-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100 w-48"
+              className={`${mostrarErrores && riesgoPaisAplica && faltantesTasas.riesgoPais ? CLASE_INPUT_FALTANTE : CLASE_INPUT_NORMAL} w-48`}
             />
             <p className="text-[10px] text-zinc-500 mt-1.5">
               {riesgoPaisAplica
@@ -259,6 +262,7 @@ export default function PrestamoTasas({ study, updateStudy }) {
                 {series.map(({ clave, etiqueta }) => {
                   const disponible = serieDisponible(clave, fecha);
                   const campo = porFecha[clave] || {};
+                  const marcar = mostrarErrores && disponible && faltantesTasas.porFecha[fecha]?.includes(clave);
                   return (
                     <div key={clave} className="flex flex-col">
                       <label className="text-[10px] font-semibold text-zinc-500 mb-1 flex items-center gap-1">
@@ -275,7 +279,7 @@ export default function PrestamoTasas({ study, updateStudy }) {
                         value={campo.valor ?? ''}
                         onChange={(e) => handleCambiarValor(fecha, clave, e.target.value)}
                         placeholder={disponible ? '—' : 'No existía'}
-                        className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[10px] py-[6px] text-sm disabled:opacity-40 disabled:bg-zinc-100 dark:disabled:bg-zinc-900 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 text-zinc-950 dark:text-zinc-100"
+                        className={marcar ? CLASE_CELDA_FALTANTE : CLASE_CELDA_NORMAL}
                       />
                       {!disponible && (
                         <p className="text-[9px] text-zinc-400 mt-1">

@@ -93,15 +93,37 @@ function montoInteresesPrestamos(estudio) {
 /**
  * Tabla 1 — «Operaciones de Ingreso» (o de Egreso), tal como la declara el estudio.
  *
- * Una sola fila: el estudio guarda un vinculado y un tipo de operación, no una lista.
- * Cuando el Excel trae varias contrapartes, `parseExcelOperations` avisa de que el monto
- * es la suma de todas y se atribuye a la primera.
+ * Una fila por cada tipo de operación que supere el umbral de 45.000/10.000 UVT, no solo
+ * la principal: `operacionesUmbral` (`seleccionOperacionUmbral.js`, vía la ingesta del
+ * Excel) trae TODOS los tipos calificantes, de ingreso y de egreso juntos — decisión del
+ * 2026-12-01, caso real Centros de Negocios Ofimio SAS. El análisis económico (Tablas 2 y
+ * 3, método, comparables y rango) sigue siendo de una sola operación —la principal—, así
+ * que solo esta tabla cambia. Sin `operacionesUmbral` (estudios de antes de esa fecha, o
+ * con 0 o 1 calificante) sigue la fila única de siempre, y nunca aplica a préstamo —ese
+ * tipo de estudio es monotemático por diseño (ver `conceptoDeOperacion`). Cuando el Excel
+ * trae varias contrapartes para la MISMA operación, `parseExcelOperations` avisa de que el
+ * monto es la suma de todas y se atribuye a la primera.
  *
  * @returns {{nombre:string, encabezados:string[], filas:string[][], fuente:string}}
  */
 export function filasOperacionesDeIngreso(estudio) {
   const e = estudio || {};
   const prestamo = tienePrestamos(e);
+
+  if (!prestamo && Array.isArray(e.operacionesUmbral) && e.operacionesUmbral.length > 1) {
+    return {
+      nombre: 'Operaciones de ' + (e.egreso ? 'Egreso' : 'Ingreso'),
+      encabezados: [
+        'Concepto de Operaciones a analizar', 'Nombre vinculado', 'País vinculado',
+        'Monto de la Operación analizar',
+      ],
+      filas: e.operacionesUmbral.map((op) => [
+        wrap(op.tipo), wrap(op.vinc), wrap(op.pais), montoTexto(op.monto),
+      ]),
+      fuente: FUENTE,
+      sinDatos: false,
+    };
+  }
 
   /* En préstamo, el concepto es el canónico ("desc (cod)") de `conceptoDeOperacion` —no el
      texto crudo de `vinc_tipo`. */

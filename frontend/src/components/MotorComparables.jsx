@@ -425,7 +425,7 @@ function EjemplosDelFiltro({ paso }) {
   );
 }
 
-export default function MotorComparables({ study, updateStudy, estudioId, usuario }) {
+export default function MotorComparables({ study, updateStudy, estudioId, usuario, mostrarErrores }) {
   /* Sigue siendo esta instancia la que el usuario tiene abierta. `handlePriorStudyUpload`
      no vive en un efecto —lo dispara el input de archivo—, así que no tiene el `cancelado`
      de los demás efectos asíncronos de este componente (ver `:1028`, `:1096`): sin esta
@@ -2672,10 +2672,16 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
       )}
 
       {/* ══════ BANNER: ACTIVIDAD DE LA EMPRESA ══════ */}
+      {(() => {
+        const actividadFalta = !(typeof study.actividad_especifica === 'string' && study.actividad_especifica.trim().length > 0);
+        const marcarActividad = mostrarErrores && actividadFalta;
+        return (
       <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-5 shadow-sm space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <span className="text-emerald-500 font-bold text-lg">🟢</span>
+            <span className={marcarActividad ? 'text-rose-500 font-bold text-lg' : 'text-emerald-500 font-bold text-lg'}>
+              {marcarActividad ? '🔴' : '🟢'}
+            </span>
             <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">Actividad Económica Detectada de la Empresa *</h3>
           </div>
           <button
@@ -2693,7 +2699,9 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
               rows={2}
               value={actInput}
               onChange={(e) => setActInput(e.target.value)}
-              className="w-full bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg p-2.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50"
+              className={marcarActividad
+                ? 'w-full bg-[#ffffff] dark:bg-[#09090b] border border-rose-400 dark:border-rose-700 rounded-lg p-2.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-rose-500/50'
+                : 'w-full bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg p-2.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50'}
             />
             <div className="flex gap-2">
               <button
@@ -2722,9 +2730,11 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
           </p>
         )}
       </div>
+        );
+      })()}
 
       {study.tipo_estudio === 'prestamo' && (
-        <PrestamoTasas study={study} updateStudy={updateStudy} />
+        <PrestamoTasas study={study} updateStudy={updateStudy} mostrarErrores={mostrarErrores} />
       )}
 
       {study.tipo_estudio !== 'prestamo' && (

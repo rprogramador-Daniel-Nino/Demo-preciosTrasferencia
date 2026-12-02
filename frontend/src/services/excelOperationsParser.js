@@ -20,6 +20,35 @@ const tipoConCodigo = (tipo, cod) => {
 };
 
 /**
+ * Agrupa filas ya parseadas de una clase (ingreso o egreso) por tipo de operación,
+ * sumando su monto — el art. 260-5 E.T. mide el umbral por TIPO de operación en el año,
+ * no fila a fila. Vive aparte de `rowsParsed` (que sigue con la prioridad de siempre,
+ * ingreso sobre egreso, para no romper a quien ya lee `rows`/`monto`): esto alimenta
+ * `operacionesCandidatas`, que es lo que lee `seleccionOperacionUmbral.js` para decidir
+ * cuál(es) tipo(s) de operación hay que declarar, sin descartar ninguno en silencio.
+ */
+function agruparPorTipo(filas, clase) {
+  const grupos = new Map();
+  filas.forEach((f) => {
+    if (!f.tipo) return; // sin tipo no hay bajo qué agrupar ni qué declarar
+    const clave = f.tipo + '|' + (f.esParaisoFiscal ? '1' : '0');
+    if (!grupos.has(clave)) {
+      grupos.set(clave, {
+        clase,
+        tipo: f.tipo,
+        monto: 0,
+        vinc: f.vinculado,
+        vinc_id: f.nit,
+        pais: f.pais,
+        esParaisoFiscal: !!f.esParaisoFiscal,
+      });
+    }
+    grupos.get(clave).monto += f.monto;
+  });
+  return [...grupos.values()];
+}
+
+/**
  * Dónde está cada dato en una fila de encabezados del formato.
  *
  * Vive aparte porque el formato trae CUATRO secciones y no todas tienen las mismas
@@ -138,6 +167,12 @@ export async function parseExcelOperations(file) {
     hojasAEscanear.forEach(nombreHoja => {
       const sh = wb.Sheets[nombreHoja];
       if (!sh) return;
+
+      // Hoja "Op. Paraisos Fiscales": el art. 260-5 E.T./Decreto 2120 de 2017 exige un
+      // umbral más bajo (10.000 UVT) para operaciones con jurisdicciones no cooperantes,
+      // frente a las 45.000 UVT de las demás. `seleccionOperacionUmbral.js` decide cuál
+      // aplicar; aquí solo se marca de dónde vino cada fila.
+      const esParaisoHoja = normalizarNombreHoja(nombreHoja).includes('PARAISO');
 
       const d = XLSX.utils.sheet_to_json(sh, { header: 1, defval: '' });
       if (!d || d.length < 10) return;
@@ -274,7 +309,8 @@ export async function parseExcelOperations(file) {
             pais,
             tipo: tipoConCodigo(currentTipo, cod),
             monto,
-            cod
+            cod,
+            esParaisoFiscal: esParaisoHoja,
           });
         }
 
@@ -285,7 +321,8 @@ export async function parseExcelOperations(file) {
             pais,
             tipo: tipoConCodigo(currentTipo, cod),
             monto,
-            cod
+            cod,
+            esParaisoFiscal: esParaisoHoja,
           });
         }
       }
@@ -322,6 +359,11 @@ export async function parseExcelOperations(file) {
       const esParaisoFiscal = normalizarNombreHoja(nombreHoja).includes('PARAISO');
       filasPrestamos.push(...parseHojaPrestamos(d, { esParaisoFiscal }));
     });
+
+    const operacionesCandidatas = [
+      ...agruparPorTipo(rowsParsedIngreso, 'ingreso'),
+      ...agruparPorTipo(rowsParsedEgreso, 'egreso'),
+    ];
 
     let rowsParsed = [];
     let esEgreso = false;
@@ -438,6 +480,11 @@ export async function parseExcelOperations(file) {
       contrapartes: contrapartes.size,
       idsDivergentes,
       egresosDescartados: { filas: egresosFilas, monto: egresosMonto },
+      /* Ingreso Y egreso, por tipo de operación, sin la prioridad de `rows`/`monto` (que
+         sigue quedándose solo con ingreso cuando hay de los dos). La lee
+         `seleccionOperacionUmbral.js` para decidir, por los 45.000/10.000 UVT del año
+         gravable, cuál tipo hay que declarar — puede no ser el que `rows` eligió. */
+      operacionesCandidatas,
       /* `null` y no un objeto vacío cuando el formato no trae la sección: es lo que
          distingue «este archivo no declaró información adicional» de «la declaró en cero», y
          de eso depende que el informe publique o no una tabla más. */

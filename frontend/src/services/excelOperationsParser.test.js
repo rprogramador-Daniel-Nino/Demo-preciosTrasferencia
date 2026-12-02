@@ -623,3 +623,66 @@ test('sin hoja de préstamos, el vinculado y el monto genéricos NO se restringe
   assert.strictEqual(res.vinc, 'BRUNO  FRITSCH  SA', 'sin hoja de préstamos, sigue la primera fila como hasta ahora');
   assert.strictEqual(res.monto, 1875365406 + 2370840142, 'sin hoja de préstamos, sigue sumando todo como hasta ahora');
 });
+
+/* ══════════════ operacionesCandidatas: ingreso y egreso sin descartar ninguno ══════════════ */
+
+test('operacionesCandidatas trae los tipos de ingreso y de egreso agrupados, sin descartar el egreso', async () => {
+  /* Caso real (Centros de Negocios Ofimio SAS, reportado 2026-12-01): el mismo vinculado
+     trae una fila de ingreso (Arrendamientos, 24.999.986) y dos de egreso (Otros servicios
+     4.389.217.235, Otros egresos 12.430.688). `rows`/`monto` siguen con la prioridad de
+     siempre (ingreso gana), pero `operacionesCandidatas` debe traer los TRES tipos para que
+     quien decide el umbral (`seleccionOperacionUmbral.js`) los vea todos. */
+  const filas = [];
+  for (let i = 0; i < 9; i++) filas.push(['(portada)']);
+  filas.push(ENCABEZADO);
+  filas.push(['3S LATAM SCIENTIFIC SOFTWARE SHOP LATIN AMERICA INC', '611582039', 'USA', 'Miami', 'Arrendamientos', '14', '', '1007', '4001', '', 24999986]);
+  filas.push(['2.', 'OPERACIONES DE EGRESO']);
+  filas.push(['3S LATAM SCIENTIFIC SOFTWARE SHOP LATIN AMERICA INC', '611582039', 'USA', 'Miami', 'Otros servicios', '36', '', '1001', '5007', '', 4389217235]);
+  filas.push(['3S LATAM SCIENTIFIC SOFTWARE SHOP LATIN AMERICA INC', '611582039', 'USA', 'Miami', 'Otros egresos', '58', '', '1001', '5016', '', 12430688]);
+  const wb = workbookConHoja('Op. Vinculados Economicos', filas);
+
+  const res = await parseExcelOperations(workbookToFakeFile(wb));
+
+  assert.strictEqual(res.operacionesCandidatas.length, 3);
+  const porTipo = Object.fromEntries(res.operacionesCandidatas.map(c => [c.tipo, c]));
+  assert.strictEqual(porTipo['Arrendamientos (14)'].clase, 'ingreso');
+  assert.strictEqual(porTipo['Arrendamientos (14)'].monto, 24999986);
+  assert.strictEqual(porTipo['Otros servicios (36)'].clase, 'egreso');
+  assert.strictEqual(porTipo['Otros servicios (36)'].monto, 4389217235);
+  assert.strictEqual(porTipo['Otros egresos (58)'].clase, 'egreso');
+  assert.strictEqual(porTipo['Otros egresos (58)'].monto, 12430688);
+  assert.strictEqual(porTipo['Otros servicios (36)'].vinc, '3S LATAM SCIENTIFIC SOFTWARE SHOP LATIN AMERICA INC');
+});
+
+test('operacionesCandidatas suma varias filas del mismo tipo y clase', async () => {
+  const wb = conEncabezado([
+    ['ACME LLC', '900123456', '249', 'MIAMI', 'Otros servicios', '7', '', '1007', '4001', '', 1000],
+    ['ACME LLC', '900123456', '249', 'MIAMI', 'Otros servicios', '7', '', '1007', '4001', '', 500],
+  ]);
+
+  const res = await parseExcelOperations(workbookToFakeFile(wb));
+
+  assert.strictEqual(res.operacionesCandidatas.length, 1);
+  assert.strictEqual(res.operacionesCandidatas[0].monto, 1500);
+});
+
+test('operacionesCandidatas marca esParaisoFiscal cuando la fila viene de una hoja de paraísos', async () => {
+  const wb = conEncabezadoEnHoja('Op. Paraisos Fiscales', [
+    ['OFFSHORE LTD', '111', 'PANAMA', '', 'Otros servicios', '36', '', '1001', '5007', '', 600000000],
+  ]);
+
+  const res = await parseExcelOperations(workbookToFakeFile(wb));
+
+  assert.strictEqual(res.operacionesCandidatas.length, 1);
+  assert.strictEqual(res.operacionesCandidatas[0].esParaisoFiscal, true);
+});
+
+test('operacionesCandidatas no marca esParaisoFiscal para la hoja genérica de vinculados', async () => {
+  const wb = conEncabezado([
+    ['ACME LLC', '900123456', '249', 'MIAMI', 'Otros servicios', '7', '', '1007', '4001', '', 1000],
+  ]);
+
+  const res = await parseExcelOperations(workbookToFakeFile(wb));
+
+  assert.strictEqual(res.operacionesCandidatas[0].esParaisoFiscal, false);
+});
