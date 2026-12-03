@@ -50,6 +50,7 @@ import {
 import MemoriaRangoModal from './MemoriaRangoModal.jsx';
 import CampoMoneda from './CampoMoneda';
 import PrestamoTasas from './PrestamoTasas.jsx';
+import DocumentacionAnalisisMercado from './DocumentacionAnalisisMercado.jsx';
 
 /* Aviso que ocupa el lugar de la actividad económica mientras no se extraiga de los
    adjuntos. No es un dato del contribuyente y no debe guardarse como tal. */
@@ -2671,12 +2672,28 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
       </div>
       )}
 
-      {/* ══════ BANNER: ACTIVIDAD DE LA EMPRESA ══════ */}
-      {(() => {
-        const actividadFalta = !(typeof study.actividad_especifica === 'string' && study.actividad_especifica.trim().length > 0);
-        const marcarActividad = mostrarErrores && actividadFalta;
-        return (
-      <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-5 shadow-sm space-y-3">
+      {/* ══════ BLOQUE: DOCUMENTACIÓN + ACTIVIDAD DE LA EMPRESA ══════
+          Unidos bajo una sola tarjeta por pedido explícito (antes eran dos tarjetas
+          sueltas): la documentación detecta la actividad, y la actividad detectada se
+          confirma justo debajo — son dos pasos de un mismo flujo. "Comparabilidad de
+          tasas" (dentro de `PrestamoTasas`) se queda fuera a propósito: es un bloque
+          distinto, no un tercer paso de este. La actividad económica alimenta el
+          apartado sectorial (III.C, `analisisMercado.js`) de CUALQUIER tipo de estudio,
+          préstamo incluido, y `actividad_especifica` es obligatoria para avanzar de
+          etapa sin importar el tipo (`CAMPOS_OBLIGATORIOS_MOTOR_COMPARABLES`,
+          `flujoEstudio.js`) — por eso ninguna de las dos se oculta ni se exime por tipo
+          de estudio. Para préstamo, `DocumentacionAnalisisMercado` es el punto de
+          ingesta propio (mismo parser, sin continuidad de comparables ni catálogo
+          compartido, ver su propio comentario). */}
+      <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-sm divide-y divide-zinc-100 dark:divide-zinc-800">
+        {study.tipo_estudio === 'prestamo' && (
+          <DocumentacionAnalisisMercado updateStudy={updateStudy} />
+        )}
+        {(() => {
+          const actividadFalta = !(typeof study.actividad_especifica === 'string' && study.actividad_especifica.trim().length > 0);
+          const marcarActividad = mostrarErrores && actividadFalta;
+          return (
+      <div className="p-6 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className={marcarActividad ? 'text-rose-500 font-bold text-lg' : 'text-emerald-500 font-bold text-lg'}>
@@ -2692,6 +2709,11 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
             Editar
           </button>
         </div>
+
+        {/* Explicación de 10 palabras: qué gana el analista con esta sección. */}
+        <p className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
+          Clasifica comparables y redacta el análisis sectorial del informe final.
+        </p>
 
         {editingAct ? (
           <div className="space-y-3 pt-2">
@@ -2730,8 +2752,9 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
           </p>
         )}
       </div>
-        );
-      })()}
+          );
+        })()}
+      </div>
 
       {study.tipo_estudio === 'prestamo' && (
         <PrestamoTasas study={study} updateStudy={updateStudy} mostrarErrores={mostrarErrores} />

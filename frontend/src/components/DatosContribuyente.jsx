@@ -128,6 +128,7 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
             Datos del Contribuyente Principal
           </h3>
 
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="flex flex-col">
               <label className="text-xs font-semibold text-zinc-500 mb-1.5">Tipo de Estudio*</label>
@@ -136,7 +137,7 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
                 onChange={(e) => handleFieldChange('tipo_estudio', e.target.value)}
                 className={claseInput('tipo_estudio')}
               >
-                <option value="estandar">Estándar</option>
+                <option value="estandar">Global</option>
                 <option value="prestamo">Préstamo</option>
                 <option value="segmentacion">Segmentación</option>
               </select>
