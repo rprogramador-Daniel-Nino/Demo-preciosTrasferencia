@@ -700,6 +700,14 @@ export async function leerSeriePrimeBanrep() {
   return instantanea.exists() ? instantanea.data() : null;
 }
 
+/** Serie histórica de la TMC (API SDMX del Banco de la República, dataflow
+ *  BANREP.CIE:DF_TPM) para `PrestamoTasas.jsx` — misma forma que `leerSeriePrimeBanrep`.
+ *  Lo actualiza `functions/tmcBanrep.js` a diario. `null` si el cron todavía no corrió. */
+export async function leerSerieTmcBanrep() {
+  const instantanea = await getDoc(doc(db, SERIES_TASAS_REFERENCIA, 'tmc'));
+  return instantanea.exists() ? instantanea.data() : null;
+}
+
 const NARRATIVA_MACRO_ESTUDIO = 'narrativaMacroPorEstudio';
 
 /** Narrativa macro redactada en vivo para ESTE estudio (no el documento global

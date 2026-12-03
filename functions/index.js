@@ -556,6 +556,24 @@ exports.actualizarPrimeBanrepScheduled = onSchedule(
   },
 );
 
+/* Refresca la TMC (API SDMX oficial del Banco de la República) que usa PrestamoTasas.jsx
+   para el trío de un préstamo pasivo. A diario, igual que PRIME y por el mismo motivo —
+   ver tmcBanrep.js. Corre 10 minutos después de la de PRIME, sin razón funcional (son
+   fuentes y colecciones distintas, no compiten por nada): solo para no disparar las dos a
+   la misma hora exacta. */
+exports.actualizarTmcBanrepScheduled = onSchedule(
+  {
+    schedule: '10 6 * * *',
+    timeZone: 'America/Bogota',
+    region: 'us-central1',
+    timeoutSeconds: 120,
+  },
+  async () => {
+    const { actualizarTmcBanrep } = require('./tmcBanrep');
+    await actualizarTmcBanrep();
+  },
+);
+
 /* El frontend llama a la URL de esta función directamente, no a
    /api/generar-analisis-sector: ver el comentario junto a esa llamada en
    ReporteGenerador.jsx. Este corte es un respaldo para el propio límite de

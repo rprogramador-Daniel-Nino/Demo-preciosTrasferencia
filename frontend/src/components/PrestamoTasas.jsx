@@ -3,7 +3,7 @@ import { Search, Loader2, CheckCircle2, AlertTriangle, ExternalLink } from 'luci
 import { consultarGeminiConBusqueda } from '../services/comparablesEngine';
 import {
   construirPromptTasasPrestamo, parsearRespuestaTasasPrestamo, fusionarTasasPrestamo,
-  trocearFechas, combinarResultadosTasas,
+  trocearFechas, combinarResultadosTasas, SERIES_CON_FUENTE_PROPIA,
 } from '../services/prestamoTasasPrompts';
 import { serieDisponible, trioDeDireccion, aplicaRiesgoPais, ETIQUETAS_SERIE } from '../services/prestamoTasasCalculo';
 import {
@@ -12,7 +12,9 @@ import {
 } from '../services/tablasPrestamoTasas';
 import { direccionPrestamoEstudio } from '../services/tablasPrestamos';
 import { prestamoTasasCompleto } from '../services/flujoEstudio';
-import { leerRiesgoPaisColombiaDamodaran, leerSeriePrimeBanrep } from '../services/firestoreRepo';
+import {
+  leerRiesgoPaisColombiaDamodaran, leerSeriePrimeBanrep, leerSerieTmcBanrep,
+} from '../services/firestoreRepo';
 import { valorVigenteEnFecha } from '../services/seriesTasasReferencia';
 
 /* Respaldo si el documento en Firestore no trajera su propio `fuenteUrl` (no debería
@@ -37,13 +39,68 @@ const seriesParaDireccion = (direccion) => [...trioDeDireccion(direccion), 'mood
    decimales y coma, como ya lo hace el resto del informe para estas tasas. */
 const pct = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3).replace('.', ',') + ' %' : '—');
 
+/** Autocompleta `tasas.porFecha[fecha][claveSerie]` para cada fecha de pacto que todavía no
+ *  tenga valor propio ni corrección manual, leyendo una serie diaria guardada en Firestore
+ *  con la forma `{fechaIso: valor}` (PRIME, TMC — ver `seriesTasasReferencia.js` y
+ *  `firestoreRepo.js`). Generalizado porque PRIME y TMC comparten exactamente este
+ *  mecanismo; lo único que cambia entre una y otra es cuál leer y si aplica para la
+ *  dirección de este préstamo (`habilitada`). */
+function useAutocompletarSerieDiaria({
+  habilitada, claveSerie, lector, fechas, tasas, guardarTasas,
+}) {
+  const [cargando, setCargando] = useState(false);
+  const [mensaje, setMensaje] = useState('');
+
+  useEffect(() => {
+    if (!habilitada || !fechas.length) return undefined;
+    const faltaAlguna = fechas.some((fecha) => {
+      const campo = tasas.porFecha?.[fecha]?.[claveSerie];
+      return !campo?.editadoManualmente && typeof campo?.valor !== 'number';
+    });
+    if (!faltaAlguna) return undefined;
+
+    let cancelado = false;
+    setCargando(true);
+    lector()
+      .then((serie) => {
+        if (cancelado) return;
+        if (!serie?.datos) {
+          setMensaje('⚠ Todavía no hay datos en la base de datos — escríbala a mano.');
+          return;
+        }
+        const porFechaActualizado = { ...tasas.porFecha };
+        let huboCambios = false;
+        fechas.forEach((fecha) => {
+          const actualFecha = porFechaActualizado[fecha] || {};
+          if (actualFecha[claveSerie]?.editadoManualmente || typeof actualFecha[claveSerie]?.valor === 'number') return;
+          const valor = valorVigenteEnFecha(serie.datos, fecha);
+          if (valor == null) return;
+          huboCambios = true;
+          porFechaActualizado[fecha] = {
+            ...actualFecha,
+            [claveSerie]: { valor, confiable: true, fuenteUrl: serie.fuenteUrl, editadoManualmente: false },
+          };
+        });
+        if (huboCambios) guardarTasas({ ...tasas, porFecha: porFechaActualizado });
+        setMensaje('');
+      })
+      .catch((err) => {
+        console.error(`No se pudo leer la serie "${claveSerie}" en Firestore:`, err);
+        if (!cancelado) setMensaje('⚠ No se pudo leer automáticamente — escríbala a mano.');
+      })
+      .finally(() => { if (!cancelado) setCargando(false); });
+    return () => { cancelado = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [habilitada, fechas.join('|')]);
+
+  return { cargando, mensaje };
+}
+
 export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
   const [buscando, setBuscando] = useState(false);
   const [mensaje, setMensaje] = useState('');
   const [cargandoRiesgoPais, setCargandoRiesgoPais] = useState(false);
   const [mensajeRiesgoPais, setMensajeRiesgoPais] = useState('');
-  const [cargandoPrime, setCargandoPrime] = useState(false);
-  const [mensajePrime, setMensajePrime] = useState('');
 
   const tasas = study.tasasPrestamo || { riesgoPais: {}, porFecha: {} };
   const fechas = fechasPactoUnicas(study);
@@ -94,53 +151,18 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [riesgoPaisAplica]);
 
-  /* PRIME ya NO se busca con "Buscar con IA" (ver prestamoTasasPrompts.js): se lee de
-     Firestore (seriesTasasReferencia/prime, Banco de la República/SUAMECA, serie 88,
-     actualizada a diario) apenas hace falta, una vez por cada fecha de pacto que todavía no
-     tenga valor propio ni corrección manual. `valorVigenteEnFecha` retrocede hasta el
-     último día hábil anterior si la fecha exacta cae en fin de semana/festivo — PRIME no
-     publica esos días. */
-  useEffect(() => {
-    if (!fechas.length) return undefined;
-    const faltaAlguna = fechas.some((fecha) => {
-      const campo = tasas.porFecha?.[fecha]?.prime;
-      return !campo?.editadoManualmente && typeof campo?.valor !== 'number';
-    });
-    if (!faltaAlguna) return undefined;
-
-    let cancelado = false;
-    setCargandoPrime(true);
-    leerSeriePrimeBanrep()
-      .then((serie) => {
-        if (cancelado) return;
-        if (!serie?.datos) {
-          setMensajePrime('⚠ Todavía no hay datos de Prime en la base de datos — escríbala a mano.');
-          return;
-        }
-        const porFechaActualizado = { ...tasas.porFecha };
-        let huboCambios = false;
-        fechas.forEach((fecha) => {
-          const actualFecha = porFechaActualizado[fecha] || {};
-          if (actualFecha.prime?.editadoManualmente || typeof actualFecha.prime?.valor === 'number') return;
-          const valor = valorVigenteEnFecha(serie.datos, fecha);
-          if (valor == null) return;
-          huboCambios = true;
-          porFechaActualizado[fecha] = {
-            ...actualFecha,
-            prime: { valor, confiable: true, fuenteUrl: serie.fuenteUrl, editadoManualmente: false },
-          };
-        });
-        if (huboCambios) guardarTasas({ ...tasas, porFecha: porFechaActualizado });
-        setMensajePrime('');
-      })
-      .catch((err) => {
-        console.error('No se pudo leer la serie Prime de SUAMECA en Firestore:', err);
-        if (!cancelado) setMensajePrime('⚠ No se pudo leer Prime automáticamente — escríbala a mano.');
-      })
-      .finally(() => { if (!cancelado) setCargandoPrime(false); });
-    return () => { cancelado = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fechas.join('|')]);
+  /* PRIME y TMC ya NO se buscan con "Buscar con IA" (ver prestamoTasasPrompts.js): se leen
+     de Firestore (seriesTasasReferencia/prime, Banco de la República/SUAMECA; y
+     seriesTasasReferencia/tmc, API SDMX oficial del Banco de la República — ambas
+     actualizadas a diario) apenas hace falta. TMC solo aplica al trío pasivo
+     (TRIOS_POR_DIRECCION en prestamoTasasCalculo.js), por eso `habilitada` depende de
+     `trio`; PRIME está en los dos tríos, así que siempre está habilitada. */
+  const { cargando: cargandoPrime, mensaje: mensajePrime } = useAutocompletarSerieDiaria({
+    habilitada: true, claveSerie: 'prime', lector: leerSeriePrimeBanrep, fechas, tasas, guardarTasas,
+  });
+  const { cargando: cargandoTmc, mensaje: mensajeTmc } = useAutocompletarSerieDiaria({
+    habilitada: trio.includes('tmc'), claveSerie: 'tmc', lector: leerSerieTmcBanrep, fechas, tasas, guardarTasas,
+  });
 
   /* '' -> null (campo vacío); cualquier otra cosa no numérica -> null también, nunca NaN
      guardado en el estudio (un <input type="number"> ya filtra casi todo, pero no pegar un
@@ -185,8 +207,10 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
         if (lotes.length > 1) {
           setMensaje(`Buscando tasas con Inteligencia Artificial... lote ${i + 1} de ${lotes.length}`);
         } else {
-          const nombresTrio = trio.map((s) => ETIQUETAS_SERIE[s]).join(', ');
-          setMensaje(`Buscando ${nombresTrio} y Moody's con Inteligencia Artificial...`);
+          const nombresBuscadosPorIA = trio
+            .filter((s) => !SERIES_CON_FUENTE_PROPIA.has(s))
+            .map((s) => ETIQUETAS_SERIE[s]);
+          setMensaje(`Buscando ${nombresBuscadosPorIA.join(', ')} y Moody's con Inteligencia Artificial...`);
         }
         const prompt = construirPromptTasasPrestamo(lotes[i], study.anio, trio);
         // Secuencial, no en paralelo: son varias fechas pidiendo lo mismo con
@@ -284,15 +308,20 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
           </button>
         </div>
         <p className="text-[10px] text-zinc-500 -mt-2">
-          PRIME se completa automáticamente desde el Banco de la República (SUAMECA) para cada fecha — las demás se buscan con el botón.
+          PRIME y TMC se completan automáticamente desde el Banco de la República para cada fecha — las demás se buscan con el botón.
         </p>
-        {cargandoPrime && (
+        {(cargandoPrime || cargandoTmc) && (
           <p className="text-[10px] text-zinc-400 -mt-2 flex items-center gap-1">
-            <Loader2 className="w-3 h-3 animate-spin" /> Leyendo Prime de la base de datos...
+            <Loader2 className="w-3 h-3 animate-spin" />
+            {cargandoPrime && cargandoTmc ? 'Leyendo Prime y TMC de la base de datos...'
+              : cargandoPrime ? 'Leyendo Prime de la base de datos...' : 'Leyendo TMC de la base de datos...'}
           </p>
         )}
         {!cargandoPrime && mensajePrime && (
           <p className="text-[10px] text-amber-600 dark:text-amber-500 -mt-2">{mensajePrime}</p>
+        )}
+        {!cargandoTmc && mensajeTmc && (
+          <p className="text-[10px] text-amber-600 dark:text-amber-500 -mt-2">{mensajeTmc}</p>
         )}
         {mensaje && (
           <div className="p-3 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-900/50 text-zinc-600 dark:text-zinc-400">
