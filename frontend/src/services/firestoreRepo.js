@@ -688,6 +688,18 @@ export async function leerRiesgoPaisColombiaDamodaran() {
   return instantanea.exists() ? instantanea.data() : null;
 }
 
+const SERIES_TASAS_REFERENCIA = 'seriesTasasReferencia';
+
+/** Serie histórica de Prime (Banco de la República, SUAMECA, serie 88) para
+ *  `PrestamoTasas.jsx` — `{ datos: {fechaIso: valor}, fuenteUrl, ... }`. Dato compartido,
+ *  no por usuario — mismo criterio que `riesgoPaisDamodaran`. Solo lectura desde el
+ *  navegador: lo actualiza `functions/primeBanrep.js` a diario (ver `firestore.rules`).
+ *  `null` si el cron todavía no corrió nunca. */
+export async function leerSeriePrimeBanrep() {
+  const instantanea = await getDoc(doc(db, SERIES_TASAS_REFERENCIA, 'prime'));
+  return instantanea.exists() ? instantanea.data() : null;
+}
+
 const NARRATIVA_MACRO_ESTUDIO = 'narrativaMacroPorEstudio';
 
 /** Narrativa macro redactada en vivo para ESTE estudio (no el documento global

@@ -540,6 +540,22 @@ exports.actualizarRiesgoPaisJunioScheduled = onSchedule(
   corridaRiesgoPaisDamodaran,
 );
 
+/* Refresca la serie Prime (Banco de la República, SUAMECA) que usa `PrestamoTasas.jsx`
+   para el trío de tasas de referencia del Método PC — a diario, a diferencia del Riesgo
+   País de arriba: Prime puede cambiar cualquier día. Sin secrets, mismo motivo que arriba. */
+exports.actualizarPrimeBanrepScheduled = onSchedule(
+  {
+    schedule: '0 6 * * *',
+    timeZone: 'America/Bogota',
+    region: 'us-central1',
+    timeoutSeconds: 120,
+  },
+  async () => {
+    const { actualizarPrimeBanrep } = require('./primeBanrep');
+    await actualizarPrimeBanrep();
+  },
+);
+
 /* El frontend llama a la URL de esta función directamente, no a
    /api/generar-analisis-sector: ver el comentario junto a esa llamada en
    ReporteGenerador.jsx. Este corte es un respaldo para el propio límite de

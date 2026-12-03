@@ -454,6 +454,19 @@ service cloud.firestore {
     }
 
     // =============================================================
+    // seriesTasasReferencia — series históricas de tasas de referencia externas para el
+    // Método PC de estudios de préstamo (hoy: Prime, Banco de la República/SUAMECA, serie
+    // 88). Dato compartido, no por usuario: mismo criterio que riesgoPaisDamodaran. Lo
+    // actualiza una Cloud Function programada (functions/primeBanrep.js, a diario) con el
+    // SDK de Admin, que no pasa por estas reglas — el navegador solo lee.
+    // =============================================================
+
+    match /seriesTasasReferencia/{documento} {
+      allow read: if esMiembro();
+      allow write: if false;
+    }
+
+    // =============================================================
     // narrativaMacroPorEstudio — caché por estudio de la redacción en vivo de la
     // narrativa macro (III.A/III.B), disparada desde el navegador cuando
     // `analisisMercado/actual` no trae todavía la narrativa para ese estudio.

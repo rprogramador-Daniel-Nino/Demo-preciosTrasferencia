@@ -12,7 +12,8 @@ import {
 } from '../services/tablasPrestamoTasas';
 import { direccionPrestamoEstudio } from '../services/tablasPrestamos';
 import { prestamoTasasCompleto } from '../services/flujoEstudio';
-import { leerRiesgoPaisColombiaDamodaran } from '../services/firestoreRepo';
+import { leerRiesgoPaisColombiaDamodaran, leerSeriePrimeBanrep } from '../services/firestoreRepo';
+import { valorVigenteEnFecha } from '../services/seriesTasasReferencia';
 
 /* Respaldo si el documento en Firestore no trajera su propio `fuenteUrl` (no debería
    pasar: `functions/riesgoPaisDamodaran.js` siempre lo escribe, pero un dato ausente
@@ -41,6 +42,8 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
   const [mensaje, setMensaje] = useState('');
   const [cargandoRiesgoPais, setCargandoRiesgoPais] = useState(false);
   const [mensajeRiesgoPais, setMensajeRiesgoPais] = useState('');
+  const [cargandoPrime, setCargandoPrime] = useState(false);
+  const [mensajePrime, setMensajePrime] = useState('');
 
   const tasas = study.tasasPrestamo || { riesgoPais: {}, porFecha: {} };
   const fechas = fechasPactoUnicas(study);
@@ -90,6 +93,54 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
     return () => { cancelado = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [riesgoPaisAplica]);
+
+  /* PRIME ya NO se busca con "Buscar con IA" (ver prestamoTasasPrompts.js): se lee de
+     Firestore (seriesTasasReferencia/prime, Banco de la República/SUAMECA, serie 88,
+     actualizada a diario) apenas hace falta, una vez por cada fecha de pacto que todavía no
+     tenga valor propio ni corrección manual. `valorVigenteEnFecha` retrocede hasta el
+     último día hábil anterior si la fecha exacta cae en fin de semana/festivo — PRIME no
+     publica esos días. */
+  useEffect(() => {
+    if (!fechas.length) return undefined;
+    const faltaAlguna = fechas.some((fecha) => {
+      const campo = tasas.porFecha?.[fecha]?.prime;
+      return !campo?.editadoManualmente && typeof campo?.valor !== 'number';
+    });
+    if (!faltaAlguna) return undefined;
+
+    let cancelado = false;
+    setCargandoPrime(true);
+    leerSeriePrimeBanrep()
+      .then((serie) => {
+        if (cancelado) return;
+        if (!serie?.datos) {
+          setMensajePrime('⚠ Todavía no hay datos de Prime en la base de datos — escríbala a mano.');
+          return;
+        }
+        const porFechaActualizado = { ...tasas.porFecha };
+        let huboCambios = false;
+        fechas.forEach((fecha) => {
+          const actualFecha = porFechaActualizado[fecha] || {};
+          if (actualFecha.prime?.editadoManualmente || typeof actualFecha.prime?.valor === 'number') return;
+          const valor = valorVigenteEnFecha(serie.datos, fecha);
+          if (valor == null) return;
+          huboCambios = true;
+          porFechaActualizado[fecha] = {
+            ...actualFecha,
+            prime: { valor, confiable: true, fuenteUrl: serie.fuenteUrl, editadoManualmente: false },
+          };
+        });
+        if (huboCambios) guardarTasas({ ...tasas, porFecha: porFechaActualizado });
+        setMensajePrime('');
+      })
+      .catch((err) => {
+        console.error('No se pudo leer la serie Prime de SUAMECA en Firestore:', err);
+        if (!cancelado) setMensajePrime('⚠ No se pudo leer Prime automáticamente — escríbala a mano.');
+      })
+      .finally(() => { if (!cancelado) setCargandoPrime(false); });
+    return () => { cancelado = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fechas.join('|')]);
 
   /* '' -> null (campo vacío); cualquier otra cosa no numérica -> null también, nunca NaN
      guardado en el estudio (un <input type="number"> ya filtra casi todo, pero no pegar un
@@ -232,6 +283,17 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
             Buscar con IA
           </button>
         </div>
+        <p className="text-[10px] text-zinc-500 -mt-2">
+          PRIME se completa automáticamente desde el Banco de la República (SUAMECA) para cada fecha — las demás se buscan con el botón.
+        </p>
+        {cargandoPrime && (
+          <p className="text-[10px] text-zinc-400 -mt-2 flex items-center gap-1">
+            <Loader2 className="w-3 h-3 animate-spin" /> Leyendo Prime de la base de datos...
+          </p>
+        )}
+        {!cargandoPrime && mensajePrime && (
+          <p className="text-[10px] text-amber-600 dark:text-amber-500 -mt-2">{mensajePrime}</p>
+        )}
         {mensaje && (
           <div className="p-3 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-900/50 text-zinc-600 dark:text-zinc-400">
             {mensaje}

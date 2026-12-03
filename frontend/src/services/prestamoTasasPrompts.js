@@ -2,14 +2,14 @@
    prestamoTasasPrompts.js — Fase 4 de los estudios tipo préstamo: construcción del
    prompt de búsqueda (PRIME/SOFR/TMC/Moody's) y parseo de la respuesta.
 
-   El Riesgo País (Country Risk Premium de Colombia) YA NO se pide aquí: se lee
-   directamente de Firestore (`riesgoPaisDamodaran`, actualizado por
-   `functions/riesgoPaisDamodaran.js` dos veces al año desde el archivo que publica
-   Damodaran/NYU Stern), no por búsqueda de IA — ver `PrestamoTasas.jsx`. Antes este
-   módulo también lo pedía en el mismo prompt, y `fusionarTasasPrestamo` lo trataba
-   igual que cualquier otra serie; se retiró de los dos para que un "Buscar con IA"
-   posterior (que sigue haciendo falta para PRIME/SOFR/TMC/CIRR/LIBOR/Moody's) no
-   sobreescriba en silencio el valor que ya vino de la fuente autoritativa.
+   El Riesgo País (Country Risk Premium de Colombia) y PRIME YA NO se piden aquí: se leen
+   directamente de Firestore — Riesgo País de `riesgoPaisDamodaran` (Damodaran/NYU Stern,
+   dos veces al año) y PRIME de `seriesTasasReferencia/prime` (Banco de la República/
+   SUAMECA, a diario) — no por búsqueda de IA, ver `PrestamoTasas.jsx`. Antes este módulo
+   también los pedía en el mismo prompt, y `fusionarTasasPrestamo` los trataba igual que
+   cualquier otra serie; se retiraron de los dos para que un "Buscar con IA" posterior (que
+   sigue haciendo falta para SOFR/TMC/CIRR/LIBOR/Moody's) no sobreescriba en silencio el
+   valor que ya vino de la fuente autoritativa.
 
    On-demand por estudio (lo dispara el botón "Buscar con IA" del componente nuevo), no un
    cron — a diferencia de `functions/analisisMercadoPrompts.js`, que es su precedente más
@@ -27,16 +27,19 @@
 import { extraerJSON } from './comparablesEngine.js';
 import { serieDisponible, TRIOS_POR_DIRECCION } from './prestamoTasasCalculo.js';
 
-/** Series a pedir/parsear para un trío dado: el trío mismo más Moody's, que siempre
- *  acompaña a cualquier trío (es el ajuste de rendimiento corporativo, no una tasa de
- *  referencia que varíe por dirección). */
-const seriesDePrompt = (trio) => [...trio, 'moodys'];
+/** Series a pedir/parsear para un trío dado: el trío mismo más Moody's, menos PRIME (ya
+ *  no lo busca la IA — ver cabecera del archivo) y menos cualquier otra que en el futuro
+ *  gane su propia fuente autoritativa. */
+const SERIES_CON_FUENTE_PROPIA = new Set(['prime']);
+const seriesDePrompt = (trio) => [
+  ...trio.filter((serie) => !SERIES_CON_FUENTE_PROPIA.has(serie)),
+  'moodys',
+];
 
 /* Descripción de cada serie reconocida, para armar el prompt según el trío que
- * corresponda (condicionado por dirección — ver TRIOS_POR_DIRECCION). */
+ * corresponda (condicionado por dirección — ver TRIOS_POR_DIRECCION). PRIME no tiene
+ * entrada: ya no se le pide a la IA (ver cabecera del archivo). */
 const DESCRIPCION_SERIE = {
-  prime: '- PRIME: Bank Prime Loan Rate de Estados Unidos (Reserva Federal, H.15, serie FRED\n'
-    + '  RIFSPBLPNA), tasa diaria vigente en la fecha.',
   sofr: '- SOFR: Secured Overnight Financing Rate, promedio mensual del mes que contiene la fecha.\n'
     + '  Esta serie no existe antes del 2 de abril de 2018 — si la fecha es anterior, OMITE la\n'
     + '  clave "sofr" para esa fecha, nunca pongas un 0 ni una estimación.',
@@ -154,7 +157,10 @@ export function combinarResultadosTasas(resultados) {
  * `riesgoPais` se conserva tal cual venía en `actual`, sin tocarlo: ya no es parte de lo que
  * busca la IA (ver cabecera del archivo), así que `nuevo` nunca trae uno que fusionar — si
  * se tocara aquí, un "Buscar con IA" posterior borraría en silencio el valor que puso
- * `PrestamoTasas.jsx` al leer Firestore.
+ * `PrestamoTasas.jsx` al leer Firestore. Por la misma razón, `prime` se conserva tal cual
+ * dentro de cada fecha: `seriesDePrompt` ya no la incluye, así que `valores` nunca trae una
+ * — pero sin copiarla explícitamente, `filaFusionada` (construida solo a partir de
+ * `claves`) la perdería en vez de conservarla.
  */
 export function fusionarTasasPrestamo(actual, nuevo, trio = TRIOS_POR_DIRECCION.pasivo) {
   const a = actual || {};
@@ -165,11 +171,15 @@ export function fusionarTasasPrestamo(actual, nuevo, trio = TRIOS_POR_DIRECCION.
   const porFecha = { ...a.porFecha };
   Object.entries(nuevo?.porFecha || {}).forEach(([fecha, valores]) => {
     const actualFecha = a.porFecha?.[fecha] || {};
-    const filaFusionada = {};
+    const filaFusionada = { prime: actualFecha.prime };
     /* Unión del trío esperado con las claves que de verdad trae `valores`: así una fusión no
        pierde una serie que el resultado nuevo sí trajo (p.ej. si se fusiona con el trío por
        defecto pero `nuevo` viene de una búsqueda hecha con otro trío). */
     const claves = new Set([...seriesDePrompt(trio), ...Object.keys(valores || {})]);
+    /* Por si el modelo devolviera una clave "prime" de todos modos (no se le pidió, pero
+       nada impide que la alucine): se excluye explícitamente, nunca implícitamente por
+       omisión en `seriesDePrompt` — el preservado de arriba no debe poder perderse aquí. */
+    claves.delete('prime');
     claves.forEach((serie) => {
       filaFusionada[serie] = adoptar(actualFecha[serie], valores[serie]);
     });
