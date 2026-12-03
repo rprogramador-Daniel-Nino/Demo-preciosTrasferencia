@@ -8,7 +8,7 @@ import { TRIOS_POR_DIRECCION } from './prestamoTasasCalculo.js';
 
 /* ══════ construirPromptTasasPrestamo ══════ */
 
-test('construirPromptTasasPrestamo: menciona cada fecha y las 4 series, más el Riesgo País del año', () => {
+test('construirPromptTasasPrestamo: menciona cada fecha, las series y el año, pero no pide Riesgo País', () => {
   const prompt = construirPromptTasasPrestamo(['2020-10-27', '2022-07-07'], 2025);
   assert.match(prompt, /2020-10-27/);
   assert.match(prompt, /2022-07-07/);
@@ -16,8 +16,9 @@ test('construirPromptTasasPrestamo: menciona cada fecha y las 4 series, más el 
   assert.match(prompt, /SOFR/i);
   assert.match(prompt, /TMC|Tasa.*Interés.*Monetaria|Banco de la Rep[uú]blica/i);
   assert.match(prompt, /Moody/i);
-  assert.match(prompt, /Riesgo Pa[ií]s/i);
   assert.match(prompt, /2025/);
+  // El Riesgo País se lee de Firestore (riesgoPaisDamodaran), no se le pide a la IA.
+  assert.doesNotMatch(prompt, /Riesgo Pa[ií]s/i);
 });
 
 test('construirPromptTasasPrestamo: instruye explícitamente a no inventar datos', () => {
@@ -39,15 +40,13 @@ const RESPUESTA_COMPLETA = JSON.stringify({
       fuentes: { prime: 'https://fred.stlouisfed.org/series/RIFSPBLPNA' },
     },
   },
-  riesgoPais: { valor: 2.845, fuenteUrl: 'https://pages.stern.nyu.edu/~adamodar/' },
 });
 
 test('parsearRespuestaTasasPrestamo: con groundingChunks no vacíos, marca todo confiable', () => {
   const r = parsearRespuestaTasasPrestamo(RESPUESTA_COMPLETA, [{ web: { uri: 'https://fred.stlouisfed.org' } }], []);
   assert.strictEqual(r.porFecha['2020-10-27'].prime.valor, 3.250);
   assert.strictEqual(r.porFecha['2020-10-27'].prime.confiable, true);
-  assert.strictEqual(r.riesgoPais.confiable, true);
-  assert.strictEqual(r.riesgoPais.valor, 2.845);
+  assert.strictEqual(r.riesgoPais, undefined, 'ya no lo parsea: viene de Firestore, no de la IA');
 });
 
 test('parsearRespuestaTasasPrestamo: sin groundingChunks pero con webSearchQueries, igual confiable', () => {
@@ -55,14 +54,12 @@ test('parsearRespuestaTasasPrestamo: sin groundingChunks pero con webSearchQueri
      groundingChunks — no se puede exigir solo el primero (ver comparablesEngine.js). */
   const r = parsearRespuestaTasasPrestamo(RESPUESTA_COMPLETA, [], ['PRIME rate 27 octubre 2020']);
   assert.strictEqual(r.porFecha['2020-10-27'].prime.confiable, true);
-  assert.strictEqual(r.riesgoPais.confiable, true);
 });
 
 test('parsearRespuestaTasasPrestamo: sin ningún indicio de búsqueda real, nada es confiable', () => {
   const r = parsearRespuestaTasasPrestamo(RESPUESTA_COMPLETA, [], []);
   assert.strictEqual(r.porFecha['2020-10-27'].prime.confiable, false);
   assert.strictEqual(r.porFecha['2020-10-27'].sofr.confiable, false);
-  assert.strictEqual(r.riesgoPais.confiable, false);
   // el valor igual se precarga -- el analista decide si lo confirma o lo corrige
   assert.strictEqual(r.porFecha['2020-10-27'].prime.valor, 3.250);
 });
@@ -70,7 +67,6 @@ test('parsearRespuestaTasasPrestamo: sin ningún indicio de búsqueda real, nada
 test('parsearRespuestaTasasPrestamo: fuenteUrl pasa de la respuesta al resultado', () => {
   const r = parsearRespuestaTasasPrestamo(RESPUESTA_COMPLETA, [{}], []);
   assert.strictEqual(r.porFecha['2020-10-27'].prime.fuenteUrl, 'https://fred.stlouisfed.org/series/RIFSPBLPNA');
-  assert.strictEqual(r.riesgoPais.fuenteUrl, 'https://pages.stern.nyu.edu/~adamodar/');
 });
 
 test('parsearRespuestaTasasPrestamo: SOFR antes del 2 de abril de 2018 sale disponible:false, valor null', () => {
@@ -78,7 +74,6 @@ test('parsearRespuestaTasasPrestamo: SOFR antes del 2 de abril de 2018 sale disp
     porFecha: {
       '2015-01-15': { prime: 3.0, tmc: 2.0, moodys: 1.0, sofr: 9.99 }, // la IA se equivocó e igual lo mandó
     },
-    riesgoPais: { valor: 2.845 },
   });
   const r = parsearRespuestaTasasPrestamo(respuestaPreSofr, [{}], []);
   assert.strictEqual(r.porFecha['2015-01-15'].sofr.disponible, false);
@@ -89,7 +84,6 @@ test('parsearRespuestaTasasPrestamo: SOFR antes del 2 de abril de 2018 sale disp
 test('parsearRespuestaTasasPrestamo: una fecha sin sofr en la respuesta (posterior a 2018) sale disponible:true, valor null', () => {
   const sinSofr = JSON.stringify({
     porFecha: { '2020-10-27': { prime: 3.25, tmc: 1.75, moodys: 1.56 } },
-    riesgoPais: { valor: 2.845 },
   });
   const r = parsearRespuestaTasasPrestamo(sinSofr, [], []);
   assert.strictEqual(r.porFecha['2020-10-27'].sofr.disponible, true);
@@ -102,24 +96,40 @@ test('parsearRespuestaTasasPrestamo: sin ningún objeto JSON en el texto, lanza 
 
 /* ══════ fusionarTasasPrestamo ══════ */
 
-test('fusionarTasasPrestamo: sin nada previo, adopta todo lo que trajo la búsqueda', () => {
+test('fusionarTasasPrestamo: sin nada previo, adopta lo que trajo la búsqueda y deja riesgoPais sin valor', () => {
   const nuevo = parsearRespuestaTasasPrestamo(RESPUESTA_COMPLETA, [{}], []);
   const fusion = fusionarTasasPrestamo(null, nuevo);
   assert.strictEqual(fusion.porFecha['2020-10-27'].prime.valor, 3.250);
-  assert.strictEqual(fusion.riesgoPais.valor, 2.845);
+  assert.strictEqual(fusion.riesgoPais.valor, null);
 });
 
-test('fusionarTasasPrestamo: un valor editado a mano nunca se pisa con un resultado nuevo de IA', () => {
+test('fusionarTasasPrestamo: un valor de tasa editado a mano nunca se pisa con un resultado nuevo de IA', () => {
   const actual = {
-    riesgoPais: { valor: 9.999, editadoManualmente: true },
     porFecha: { '2020-10-27': { prime: { valor: 1.111, editadoManualmente: true } } },
   };
   const nuevo = parsearRespuestaTasasPrestamo(RESPUESTA_COMPLETA, [{}], []);
   const fusion = fusionarTasasPrestamo(actual, nuevo);
-  assert.strictEqual(fusion.riesgoPais.valor, 9.999, 'el riesgo país editado a mano se conserva');
   assert.strictEqual(fusion.porFecha['2020-10-27'].prime.valor, 1.111, 'el prime editado a mano se conserva');
   // los campos que SÍ trajo la IA sin que el analista los hubiera tocado antes, sí se adoptan
   assert.strictEqual(fusion.porFecha['2020-10-27'].sofr.valor, 0.090);
+});
+
+test('fusionarTasasPrestamo: conserva el riesgoPais existente (leído de Firestore) tal cual, lo edite o no el analista', () => {
+  const actual = {
+    riesgoPais: { valor: 2.845, confiable: true, fuenteUrl: 'https://pages.stern.nyu.edu/~adamodar/' },
+    porFecha: {},
+  };
+  const nuevo = parsearRespuestaTasasPrestamo(RESPUESTA_COMPLETA, [{}], []);
+  const fusion = fusionarTasasPrestamo(actual, nuevo);
+  assert.strictEqual(fusion.riesgoPais.valor, 2.845, 'Buscar con IA no debe tocar el riesgoPais de Firestore');
+  assert.strictEqual(fusion.riesgoPais.confiable, true);
+
+  const actualEditado = {
+    riesgoPais: { valor: 9.999, editadoManualmente: true },
+    porFecha: {},
+  };
+  const fusionEditado = fusionarTasasPrestamo(actualEditado, nuevo);
+  assert.strictEqual(fusionEditado.riesgoPais.valor, 9.999, 'tampoco se toca si el analista ya lo corrigió a mano');
 });
 
 /* ══════ trocearFechas ══════ */
@@ -145,24 +155,15 @@ test('trocearFechas: vacío da un arreglo vacío de lotes', () => {
 /* ══════ combinarResultadosTasas ══════ */
 
 test('combinarResultadosTasas: une el porFecha de varios lotes sin perder ninguna fecha', () => {
-  const lote1 = { porFecha: { '2020-01-01': { prime: { valor: 1 } } }, riesgoPais: { valor: 2.845 } };
-  const lote2 = { porFecha: { '2020-01-02': { prime: { valor: 2 } } }, riesgoPais: { valor: 2.845 } };
+  const lote1 = { porFecha: { '2020-01-01': { prime: { valor: 1 } } } };
+  const lote2 = { porFecha: { '2020-01-02': { prime: { valor: 2 } } } };
   const combinado = combinarResultadosTasas([lote1, lote2]);
   assert.deepStrictEqual(Object.keys(combinado.porFecha).sort(), ['2020-01-01', '2020-01-02']);
-  assert.strictEqual(combinado.riesgoPais.valor, 2.845);
 });
 
-test('combinarResultadosTasas: si un lote no trajo riesgoPais confiable, usa el de otro lote que sí', () => {
-  const sinRiesgo = { porFecha: {}, riesgoPais: { valor: null, confiable: false } };
-  const conRiesgo = { porFecha: {}, riesgoPais: { valor: 2.845, confiable: true } };
-  const combinado = combinarResultadosTasas([sinRiesgo, conRiesgo]);
-  assert.strictEqual(combinado.riesgoPais.valor, 2.845);
-});
-
-test('combinarResultadosTasas: con una lista vacía, da porFecha vacío y riesgoPais sin valor', () => {
+test('combinarResultadosTasas: con una lista vacía, da porFecha vacío', () => {
   const combinado = combinarResultadosTasas([]);
   assert.deepStrictEqual(combinado.porFecha, {});
-  assert.strictEqual(combinado.riesgoPais.valor, null);
 });
 
 /* ══════ trío condicionado por dirección (Fase 6) ══════ */
@@ -186,7 +187,6 @@ test('construirPromptTasasPrestamo sin trío sigue pidiendo PRIME/SOFR/TMC (regr
 test('parsearRespuestaTasasPrestamo con trío activo procesa cirr/libor y no sofr/tmc', () => {
   const texto = JSON.stringify({
     porFecha: { '2018-06-30': { prime: 8, cirr: 5, libor: 5.535, moodys: 1.14 } },
-    riesgoPais: { valor: 2.5 },
   });
   const r = parsearRespuestaTasasPrestamo(texto, ['x'], [], TRIOS_POR_DIRECCION.activo);
   assert.strictEqual(r.porFecha['2018-06-30'].cirr.valor, 5);

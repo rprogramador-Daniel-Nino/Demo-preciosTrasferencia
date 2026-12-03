@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Search, Loader2, CheckCircle2, AlertTriangle, ExternalLink } from 'lucide-react';
 import { consultarGeminiConBusqueda } from '../services/comparablesEngine';
 import {
@@ -12,6 +12,12 @@ import {
 } from '../services/tablasPrestamoTasas';
 import { direccionPrestamoEstudio } from '../services/tablasPrestamos';
 import { prestamoTasasCompleto } from '../services/flujoEstudio';
+import { leerRiesgoPaisColombiaDamodaran } from '../services/firestoreRepo';
+
+/* Respaldo si el documento en Firestore no trajera su propio `fuenteUrl` (no debería
+   pasar: `functions/riesgoPaisDamodaran.js` siempre lo escribe, pero un dato ausente
+   nunca debe dejar el enlace roto). */
+const URL_FUENTE_DAMODARAN = 'https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/ctryprem.html';
 
 /* Un borde rojo completo y literal (nunca `border-${color}` interpolado — Tailwind no lo
    reconoce) para marcar, al fallar "Confirmar etapa", el campo concreto que falta. */
@@ -33,6 +39,8 @@ const pct = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3).r
 export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
   const [buscando, setBuscando] = useState(false);
   const [mensaje, setMensaje] = useState('');
+  const [cargandoRiesgoPais, setCargandoRiesgoPais] = useState(false);
+  const [mensajeRiesgoPais, setMensajeRiesgoPais] = useState('');
 
   const tasas = study.tasasPrestamo || { riesgoPais: {}, porFecha: {} };
   const fechas = fechasPactoUnicas(study);
@@ -43,6 +51,45 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
   const riesgoPaisAplica = aplicaRiesgoPais(direccion);
 
   const guardarTasas = (siguiente) => updateStudy({ tasasPrestamo: siguiente });
+
+  /* El Riesgo País ya NO se busca con "Buscar con IA" (ver prestamoTasasPrompts.js): se
+     lee de Firestore (riesgoPaisDamodaran, actualizado dos veces al año desde el archivo
+     de Damodaran/NYU Stern) apenas hace falta, sin que el analista tenga que pedirlo. Solo
+     se intenta mientras no haya ya un valor y nadie lo haya corregido a mano — una vez
+     lleno, este efecto no vuelve a tocarlo. */
+  useEffect(() => {
+    if (!riesgoPaisAplica) return undefined;
+    if (tasas.riesgoPais?.editadoManualmente) return undefined;
+    if (typeof tasas.riesgoPais?.valor === 'number') return undefined;
+
+    let cancelado = false;
+    setCargandoRiesgoPais(true);
+    leerRiesgoPaisColombiaDamodaran()
+      .then((datos) => {
+        if (cancelado) return;
+        if (datos && typeof datos.crp === 'number') {
+          guardarTasas({
+            ...tasas,
+            riesgoPais: {
+              valor: datos.crp * 100,
+              confiable: true,
+              fuenteUrl: datos.fuenteUrl || URL_FUENTE_DAMODARAN,
+              editadoManualmente: false,
+            },
+          });
+          setMensajeRiesgoPais('');
+        } else {
+          setMensajeRiesgoPais('⚠ Todavía no hay un valor de Damodaran en la base de datos — escríbalo a mano.');
+        }
+      })
+      .catch((err) => {
+        console.error('No se pudo leer el Riesgo País de Damodaran en Firestore:', err);
+        if (!cancelado) setMensajeRiesgoPais('⚠ No se pudo leer el Riesgo País automáticamente — escríbalo a mano.');
+      })
+      .finally(() => { if (!cancelado) setCargandoRiesgoPais(false); });
+    return () => { cancelado = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [riesgoPaisAplica]);
 
   /* '' -> null (campo vacío); cualquier otra cosa no numérica -> null también, nunca NaN
      guardado en el estudio (un <input type="number"> ya filtra casi todo, pero no pegar un
@@ -88,7 +135,7 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
           setMensaje(`Buscando tasas con Inteligencia Artificial... lote ${i + 1} de ${lotes.length}`);
         } else {
           const nombresTrio = trio.map((s) => ETIQUETAS_SERIE[s]).join(', ');
-          setMensaje(`Buscando ${nombresTrio}, Moody's y Riesgo País con Inteligencia Artificial...`);
+          setMensaje(`Buscando ${nombresTrio} y Moody's con Inteligencia Artificial...`);
         }
         const prompt = construirPromptTasasPrestamo(lotes[i], study.anio, trio);
         // Secuencial, no en paralelo: son varias fechas pidiendo lo mismo con
@@ -137,26 +184,44 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
         )}
       </div>
 
-      <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex flex-col">
-            <label className="text-xs font-semibold text-zinc-500 mb-1.5">
-              Riesgo País Colombia (%) — un solo valor para todo el estudio
-            </label>
-            <input
-              type="number" step="0.001"
-              disabled={!riesgoPaisAplica}
-              value={tasas.riesgoPais?.valor ?? ''}
-              onChange={(e) => handleCambiarRiesgoPais(e.target.value)}
-              placeholder="Ej: 2.845"
-              className={`${mostrarErrores && riesgoPaisAplica && faltantesTasas.riesgoPais ? CLASE_INPUT_FALTANTE : CLASE_INPUT_NORMAL} w-48`}
-            />
-            <p className="text-[10px] text-zinc-500 mt-1.5">
-              {riesgoPaisAplica
-                ? `Country Risk Premium (Damodaran, NYU Stern), para el año ${study.anio || 'del estudio'}.`
-                : 'No aplica en un préstamo activo (el contribuyente es acreedor) — no se usa en el cálculo.'}
+      <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-2">
+        <div className="flex flex-col">
+          <label className="text-xs font-semibold text-zinc-500 mb-1.5">
+            Riesgo País Colombia (%) — un solo valor para todo el estudio
+          </label>
+          <input
+            type="number" step="0.001"
+            disabled={!riesgoPaisAplica}
+            value={tasas.riesgoPais?.valor ?? ''}
+            onChange={(e) => handleCambiarRiesgoPais(e.target.value)}
+            placeholder="Ej: 2.845"
+            className={`${mostrarErrores && riesgoPaisAplica && faltantesTasas.riesgoPais ? CLASE_INPUT_FALTANTE : CLASE_INPUT_NORMAL} w-48`}
+          />
+          <p className="text-[10px] text-zinc-500 mt-1.5">
+            {riesgoPaisAplica
+              ? 'Country Risk Premium (Damodaran, NYU Stern) — se trae automáticamente de la base de datos, actualizada dos veces al año.'
+              : 'No aplica en un préstamo activo (el contribuyente es acreedor) — no se usa en el cálculo.'}
+          </p>
+          {riesgoPaisAplica && cargandoRiesgoPais && (
+            <p className="text-[10px] text-zinc-400 mt-1 flex items-center gap-1">
+              <Loader2 className="w-3 h-3 animate-spin" /> Leyendo de la base de datos...
             </p>
-          </div>
+          )}
+          {riesgoPaisAplica && !cargandoRiesgoPais && mensajeRiesgoPais && (
+            <p className="text-[10px] text-amber-600 dark:text-amber-500 mt-1">{mensajeRiesgoPais}</p>
+          )}
+          {tasas.riesgoPais?.fuenteUrl && (
+            <a href={tasas.riesgoPais.fuenteUrl} target="_blank" rel="noreferrer"
+              className="text-[10px] text-[#0FA3A1] mt-1 flex items-center gap-0.5 w-fit">
+              <ExternalLink className="w-2.5 h-2.5" /> fuente
+            </a>
+          )}
+        </div>
+      </div>
+
+      <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h3 className="text-sm font-bold text-zinc-950 dark:text-zinc-50">Tasas por fecha de pacto</h3>
           <button
             type="button"
             onClick={handleBuscarConIA}
@@ -172,10 +237,6 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
             {mensaje}
           </div>
         )}
-      </div>
-
-      <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-4">
-        <h3 className="text-sm font-bold text-zinc-950 dark:text-zinc-50">Tasas por fecha de pacto</h3>
         {fechas.map((fecha) => {
           const porFecha = tasas.porFecha?.[fecha] || {};
           return (

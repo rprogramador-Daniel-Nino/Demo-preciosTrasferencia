@@ -676,6 +676,18 @@ export async function leerJurisdiccionesNoCooperantes() {
   return instantanea.docs.map((d) => d.data());
 }
 
+const RIESGO_PAIS_DAMODARAN = 'riesgoPaisDamodaran';
+
+/** Country Risk Premium de Colombia según Damodaran (NYU Stern), para el Riesgo País de
+ *  `PrestamoTasas.jsx`. Dato compartido, no por usuario — mismo criterio que
+ *  `jurisdiccionesNoCooperantes`. Solo lectura desde el navegador: lo actualiza
+ *  `functions/riesgoPaisDamodaran.js` dos veces al año (ver `firestore.rules`). `null` si
+ *  el cron todavía no corrió nunca (colección vacía). */
+export async function leerRiesgoPaisColombiaDamodaran() {
+  const instantanea = await getDoc(doc(db, RIESGO_PAIS_DAMODARAN, 'colombia'));
+  return instantanea.exists() ? instantanea.data() : null;
+}
+
 const NARRATIVA_MACRO_ESTUDIO = 'narrativaMacroPorEstudio';
 
 /** Narrativa macro redactada en vivo para ESTE estudio (no el documento global

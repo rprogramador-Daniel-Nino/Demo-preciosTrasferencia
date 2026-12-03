@@ -1,6 +1,15 @@
 /* ─────────────────────────────────────────────────────────────────────────────
    prestamoTasasPrompts.js — Fase 4 de los estudios tipo préstamo: construcción del
-   prompt de búsqueda (PRIME/SOFR/TMC/Moody's/Riesgo País) y parseo de la respuesta.
+   prompt de búsqueda (PRIME/SOFR/TMC/Moody's) y parseo de la respuesta.
+
+   El Riesgo País (Country Risk Premium de Colombia) YA NO se pide aquí: se lee
+   directamente de Firestore (`riesgoPaisDamodaran`, actualizado por
+   `functions/riesgoPaisDamodaran.js` dos veces al año desde el archivo que publica
+   Damodaran/NYU Stern), no por búsqueda de IA — ver `PrestamoTasas.jsx`. Antes este
+   módulo también lo pedía en el mismo prompt, y `fusionarTasasPrestamo` lo trataba
+   igual que cualquier otra serie; se retiró de los dos para que un "Buscar con IA"
+   posterior (que sigue haciendo falta para PRIME/SOFR/TMC/CIRR/LIBOR/Moody's) no
+   sobreescriba en silencio el valor que ya vino de la fuente autoritativa.
 
    On-demand por estudio (lo dispara el botón "Buscar con IA" del componente nuevo), no un
    cron — a diferencia de `functions/analisisMercadoPrompts.js`, que es su precedente más
@@ -70,11 +79,8 @@ de estas ${series.length} tasas/series de referencia:
 
 ${descripciones}
 
-Fechas de pacto a buscar:
+Fechas de pacto a buscar (año del informe: ${anioInforme}):
 ${listaFechas}
-
-Además, busca una sola vez el Riesgo País (Country Risk Premium) de Colombia para el año
-${anioInforme}, según la publicación de Damodaran (NYU Stern, pages.stern.nyu.edu/~adamodar).
 
 Reglas estrictas:
 - NO inventes, redondees ni estimes ningún valor que no encuentres publicado. Si no
@@ -85,8 +91,7 @@ Reglas estrictas:
   "porFecha": {
     "<fecha ISO>": { ${clavesJson},
       "fuentes": { ${fuentesJson} } }
-  },
-  "riesgoPais": { "valor": <número>, "fuenteUrl": "<url>" }
+  }
 }
 
 Los valores van en porcentaje (ej. 3.25 significa 3,25 %), nunca en fracción.`;
@@ -125,30 +130,17 @@ export function parsearRespuestaTasasPrestamo(texto, groundingChunks, webSearchQ
     porFecha[fecha] = fila;
   });
 
-  const rp = datos.riesgoPais || {};
-  const riesgoPais = {
-    valor: esNumero(rp.valor) ? rp.valor : null,
-    confiable: esNumero(rp.valor) ? confiable : false,
-    fuenteUrl: rp.fuenteUrl || null,
-  };
-
-  return { porFecha, riesgoPais };
+  return { porFecha };
 }
 
 /**
  * Une los resultados de varios lotes (`trocearFechas`) en uno solo: cada lote pide fechas
- * distintas, así que `porFecha` simplemente se junta. `riesgoPais` se pide en cada lote
- * (es la misma pregunta, "Riesgo País del año del informe", repetida), así que se queda con
- * el primero que de verdad trajo un valor confiable, o si ninguno fue confiable, el primero
- * que trajo un valor a secas — nunca inventa uno si ningún lote trajo nada.
+ * distintas, así que `porFecha` simplemente se junta.
  */
 export function combinarResultadosTasas(resultados) {
   const lista = resultados || [];
   const porFecha = Object.assign({}, ...lista.map((r) => r.porFecha || {}));
-  const riesgoPais = lista.map((r) => r.riesgoPais).find((rp) => rp?.confiable)
-    || lista.map((r) => r.riesgoPais).find((rp) => esNumero(rp?.valor))
-    || { valor: null, confiable: false, fuenteUrl: null };
-  return { porFecha, riesgoPais };
+  return { porFecha };
 }
 
 /**
@@ -158,6 +150,11 @@ export function combinarResultadosTasas(resultados) {
  * humana en silencio. Lo que sí trae el resultado nuevo se adopta con
  * `editadoManualmente: false`, para que una futura búsqueda SÍ pueda refrescarlo si todavía
  * nadie lo tocó.
+ *
+ * `riesgoPais` se conserva tal cual venía en `actual`, sin tocarlo: ya no es parte de lo que
+ * busca la IA (ver cabecera del archivo), así que `nuevo` nunca trae uno que fusionar — si
+ * se tocara aquí, un "Buscar con IA" posterior borraría en silencio el valor que puso
+ * `PrestamoTasas.jsx` al leer Firestore.
  */
 export function fusionarTasasPrestamo(actual, nuevo, trio = TRIOS_POR_DIRECCION.pasivo) {
   const a = actual || {};
@@ -180,7 +177,7 @@ export function fusionarTasasPrestamo(actual, nuevo, trio = TRIOS_POR_DIRECCION.
   });
 
   return {
-    riesgoPais: adoptar(a.riesgoPais, nuevo?.riesgoPais),
+    riesgoPais: a.riesgoPais || { valor: null, confiable: false, fuenteUrl: null },
     porFecha,
   };
 }

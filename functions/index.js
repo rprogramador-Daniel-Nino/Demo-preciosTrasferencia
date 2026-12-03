@@ -513,6 +513,33 @@ exports.actualizarAnalisisMercadoScheduled = onSchedule(
   }
 );
 
+/* Refresca el Country Risk Premium por país (Damodaran, NYU Stern) que usa
+   `PrestamoTasas.jsx` para el Riesgo País de Colombia. Dos corridas al año, no una: el
+   usuario pidió validar en cada una si la fuente trae una fecha de publicación nueva
+   (Damodaran republica con la revisión anual de enero, y a veces una de mitad de año).
+   Sin secrets: es un GET simple al archivo público, sin ninguna API de pago de por
+   medio. Misma función en las dos, solo cambia cuándo dispara. */
+const CONFIG_RIESGO_PAIS_DAMODARAN = {
+  timeZone: 'America/Bogota',
+  region: 'us-central1',
+  timeoutSeconds: 120,
+};
+
+async function corridaRiesgoPaisDamodaran() {
+  const { actualizarRiesgoPaisDamodaran } = require('./riesgoPaisDamodaran');
+  await actualizarRiesgoPaisDamodaran();
+}
+
+exports.actualizarRiesgoPaisEneroScheduled = onSchedule(
+  { ...CONFIG_RIESGO_PAIS_DAMODARAN, schedule: '0 6 7 1 *' },
+  corridaRiesgoPaisDamodaran,
+);
+
+exports.actualizarRiesgoPaisJunioScheduled = onSchedule(
+  { ...CONFIG_RIESGO_PAIS_DAMODARAN, schedule: '0 6 1 6 *' },
+  corridaRiesgoPaisDamodaran,
+);
+
 /* El frontend llama a la URL de esta función directamente, no a
    /api/generar-analisis-sector: ver el comentario junto a esa llamada en
    ReporteGenerador.jsx. Este corte es un respaldo para el propio límite de
