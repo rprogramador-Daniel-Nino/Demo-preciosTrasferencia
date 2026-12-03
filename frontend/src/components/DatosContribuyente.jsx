@@ -143,6 +143,21 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
               </select>
             </div>
 
+            {study.tipo_estudio === 'prestamo' && (
+              <div className="flex flex-col">
+                <label className="text-xs font-semibold text-zinc-500 mb-1.5">Tipo de Préstamo (Activo/Pasivo)</label>
+                <select
+                  value={study.rol_prestamo || ''}
+                  onChange={(e) => handleFieldChange('rol_prestamo', e.target.value)}
+                  className={CLASE_INPUT_NORMAL}
+                >
+                  <option value="">Seleccione</option>
+                  <option value="activo">Activo</option>
+                  <option value="pasivo">Pasivo</option>
+                </select>
+              </div>
+            )}
+
             <div className="flex flex-col">
               <label className="text-xs font-semibold text-zinc-500 mb-1.5">Razón Social*</label>
               <input
