@@ -57,15 +57,49 @@ function extraerPaises(filas) {
   return registros;
 }
 
-/** La fecha de publicación vive en una celda de notas fija (fila 1, columna 1), no en la
- *  tabla — se exige `cellDates:true` al leer el libro con la librería `xlsx` para que llegue
- *  como `Date`, no como el número de serie de Excel. */
-function extraerFechaPublicacion(filas) {
+const MS_POR_DIA = 24 * 60 * 60 * 1000;
+// Los sistemas de fecha 1900 y 1904 de Excel difieren en exactamente 1462 días (4 años,
+// con el ajuste del falso 29/feb/1900 ya incluido en ese número).
+const DIFERENCIA_EPOCAS_DIAS = 1462;
+
+/** Serial de Excel -> Date, sistema 1900 (ancla en 1899-12-30, el truco estándar de toda
+ *  librería de xlsx para que el falso 29/feb/1900 cuadre sin casos especiales). */
+function serialAFecha1900(serial) {
+  return new Date(Date.UTC(1899, 11, 30) + serial * MS_POR_DIA);
+}
+
+/** El archivo de Damodaran declara `date1904:true` en las propiedades del libro, pero ese
+ *  indicador resultó NO ser confiable para esta celda en particular: para el serial real
+ *  (44561), la fecha que da el sistema 1904 (2021-12-31) contradice el propio texto que
+ *  Excel cachea para la celda ('1-Jan-26', confirmado contra una copia descargada e
+ *  inspeccionada con openpyxl, que si acierta). En vez de confiar en el indicador del
+ *  libro, se calculan las dos interpretaciones posibles (difieren en 1462 días exactos) y
+ *  se adopta la más cercana a `ahora` — Damodaran actualiza este archivo más o menos una
+ *  vez al año, así que la fecha correcta siempre debería caer cerca de la fecha real de
+ *  la corrida, y la equivocada queda a ~4 años de distancia. */
+function serialDeFechaAFecha(serial, ahora) {
+  if (typeof serial !== 'number' || !Number.isFinite(serial)) return null;
+  const candidata1900 = serialAFecha1900(serial);
+  const candidata1904 = new Date(candidata1900.getTime() + DIFERENCIA_EPOCAS_DIAS * MS_POR_DIA);
+  const refMs = (ahora instanceof Date ? ahora : new Date()).getTime();
+  const diferencia = (fecha) => Math.abs(fecha.getTime() - refMs);
+  return diferencia(candidata1900) <= diferencia(candidata1904) ? candidata1900 : candidata1904;
+}
+
+/** La fecha de publicación vive en una celda de notas fija (fila 1, columna 1), como
+ *  número de serie de Excel crudo — el libro se debe leer SIN `cellDates:true` (ver
+ *  `riesgoPaisDamodaran.js`) para que llegue así, y no como un `Date` ya convertido con el
+ *  indicador `date1904` del libro, que para esta celda da la fecha equivocada. */
+function extraerFechaPublicacion(filas, ahora) {
   const fila = (filas || [])[1];
-  const valor = Array.isArray(fila) ? fila[1] : null;
-  return valor instanceof Date ? valor : null;
+  const serial = Array.isArray(fila) ? fila[1] : null;
+  return serialDeFechaAFecha(serial, ahora);
 }
 
 module.exports = {
-  normalizarIdPais, extraerPaises, extraerFechaPublicacion, localizarFilaEncabezado,
+  normalizarIdPais,
+  extraerPaises,
+  extraerFechaPublicacion,
+  serialDeFechaAFecha,
+  localizarFilaEncabezado,
 };

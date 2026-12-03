@@ -33,7 +33,11 @@ async function actualizarRiesgoPaisDamodaran() {
     throw new Error(`No se pudo descargar ${URL_DESCARGA}: HTTP ${respuesta.status}`);
   }
   const buffer = Buffer.from(await respuesta.arrayBuffer());
-  const libro = XLSX.read(buffer, { type: 'buffer', cellDates: true });
+  /* SIN `cellDates:true`: el libro declara `date1904:true`, pero ese indicador resultó
+     equivocado para la celda de "fecha de actualización" (ver el comentario de
+     `extraerFechaPublicacion` en riesgoPaisDamodaranParser.js) — se lee el serial crudo y
+     se decide la fecha ahí, por plausibilidad, no confiando en el indicador del libro. */
+  const libro = XLSX.read(buffer, { type: 'buffer' });
   const hoja = libro.Sheets[NOMBRE_HOJA];
   if (!hoja) {
     throw new Error(`El archivo descargado ya no trae la hoja "${NOMBRE_HOJA}" — revisar a mano.`);
@@ -44,17 +48,18 @@ async function actualizarRiesgoPaisDamodaran() {
   if (!paises.length) {
     throw new Error('No se pudo leer ningún país de la hoja — probablemente cambió de formato.');
   }
-  const fechaPublicacion = extraerFechaPublicacion(filas);
+  const ahoraDate = new Date();
+  const fechaPublicacion = extraerFechaPublicacion(filas, ahoraDate);
 
   const db = getFirestore();
   const metaRef = db.doc(`${COLECCION}/_meta`);
   const metaAnterior = await metaRef.get();
-  const fechaAnteriorMs = metaAnterior.exists() && metaAnterior.data().fechaPublicacion
+  const fechaAnteriorMs = metaAnterior.exists && metaAnterior.data().fechaPublicacion
     ? metaAnterior.data().fechaPublicacion.toMillis()
     : null;
   const huboActualizacion = !!fechaPublicacion && fechaAnteriorMs !== fechaPublicacion.getTime();
 
-  const ahora = Timestamp.now();
+  const ahora = Timestamp.fromDate(ahoraDate);
   const lote = db.batch();
   paises.forEach((p) => {
     lote.set(db.doc(`${COLECCION}/${p.id}`), {
