@@ -1,17 +1,19 @@
 /* ─────────────────────────────────────────────────────────────────────────────
    prestamoTasasPrompts.js — Fase 4 de los estudios tipo préstamo: construcción del
-   prompt de búsqueda (PRIME/SOFR/TMC/Moody's) y parseo de la respuesta.
+   prompt de búsqueda (CIRR/LIBOR) y parseo de la respuesta.
 
-   El Riesgo País (Country Risk Premium de Colombia), PRIME y TMC YA NO se piden aquí: se
-   leen directamente de Firestore — Riesgo País de `riesgoPaisDamodaran` (Damodaran/NYU
-   Stern, dos veces al año), PRIME de `seriesTasasReferencia/prime` (Banco de la
-   República/SUAMECA, a diario) y TMC de `seriesTasasReferencia/tmc` (API SDMX oficial del
-   Banco de la República, dataflow BANREP.CIE:DF_TPM, a diario) — no por búsqueda de IA,
-   ver `PrestamoTasas.jsx`. Antes este módulo también los pedía en el mismo prompt, y
+   El Riesgo País (Country Risk Premium de Colombia), PRIME, TMC, SOFR y Moody's Seasoned
+   Aaa YA NO se piden aquí: se leen directamente de Firestore — Riesgo País de
+   `riesgoPaisDamodaran` (Damodaran/NYU Stern, dos veces al año), PRIME de
+   `seriesTasasReferencia/prime` (Banco de la República/SUAMECA, a diario), TMC de
+   `seriesTasasReferencia/tmc` (API SDMX oficial del Banco de la República, dataflow
+   BANREP.CIE:DF_TPM, a diario), SOFR de `seriesTasasReferencia/sofr` (Federal Reserve Bank
+   of New York, a diario) y Moody's de `seriesTasasReferencia/moodys` (FRED, Federal Reserve
+   Bank of St. Louis, a diario, serie mensual) — no por búsqueda de IA, ver
+   `PrestamoTasas.jsx`. Antes este módulo también los pedía en el mismo prompt, y
    `fusionarTasasPrestamo` los trataba igual que cualquier otra serie; se retiraron de los
-   dos para que un "Buscar con IA" posterior (que sigue haciendo falta para
-   SOFR/CIRR/LIBOR/Moody's) no sobreescriba en silencio el valor que ya vino de la fuente
-   autoritativa.
+   dos para que un "Buscar con IA" posterior (que sigue haciendo falta para CIRR/LIBOR) no
+   sobreescriba en silencio el valor que ya vino de la fuente autoritativa.
 
    On-demand por estudio (lo dispara el botón "Buscar con IA" del componente nuevo), no un
    cron — a diferencia de `functions/analisisMercadoPrompts.js`, que es su precedente más
@@ -32,22 +34,18 @@ import { serieDisponible, TRIOS_POR_DIRECCION } from './prestamoTasasCalculo.js'
 /** Series que ya tienen su propia fuente autoritativa en Firestore y por eso ya NO se le
  *  piden a la IA (ver cabecera del archivo) — exportado para que `PrestamoTasas.jsx` pueda
  *  anunciar con precisión cuáles busca de verdad "Buscar con IA". */
-export const SERIES_CON_FUENTE_PROPIA = new Set(['prime', 'tmc']);
+export const SERIES_CON_FUENTE_PROPIA = new Set(['prime', 'tmc', 'sofr', 'moodys']);
 
 /** Series a pedir/parsear para un trío dado: el trío mismo más Moody's, menos las que ya
- *  tienen fuente propia. */
-const seriesDePrompt = (trio) => [
-  ...trio.filter((serie) => !SERIES_CON_FUENTE_PROPIA.has(serie)),
-  'moodys',
-];
+ *  tienen fuente propia (hoy, con Moody's en `SERIES_CON_FUENTE_PROPIA`, el resultado para
+ *  el trío pasivo `prime/sofr/tmc` es un array vacío — ver guard de "Buscar con IA" en
+ *  `PrestamoTasas.jsx`). */
+export const seriesDePrompt = (trio) => [...trio, 'moodys'].filter((serie) => !SERIES_CON_FUENTE_PROPIA.has(serie));
 
 /* Descripción de cada serie reconocida, para armar el prompt según el trío que
- * corresponda (condicionado por dirección — ver TRIOS_POR_DIRECCION). PRIME y TMC no
- * tienen entrada: ya no se le piden a la IA (ver cabecera del archivo). */
+ * corresponda (condicionado por dirección — ver TRIOS_POR_DIRECCION). PRIME, TMC, SOFR y
+ * Moody's no tienen entrada: ya no se le piden a la IA (ver cabecera del archivo). */
 const DESCRIPCION_SERIE = {
-  sofr: '- SOFR: Secured Overnight Financing Rate, promedio mensual del mes que contiene la fecha.\n'
-    + '  Esta serie no existe antes del 2 de abril de 2018 — si la fecha es anterior, OMITE la\n'
-    + '  clave "sofr" para esa fecha, nunca pongas un 0 ni una estimación.',
   cirr: '- CIRR: Commercial Interest Reference Rate de la OCDE (Arrangement on Officially\n'
     + '  Supported Export Credits, Anexo XVI), para la moneda del préstamo, tasa vigente en la\n'
     + '  fecha.',
@@ -55,7 +53,6 @@ const DESCRIPCION_SERIE = {
     + '  fecha. Esta serie dejó de publicarse el 30 de junio de 2023 — si la fecha es posterior,\n'
     + '  OMITE la clave "libor" para esa fecha, nunca inventes ni estimes un valor publicado\n'
     + '  después de esa fecha de cesación.',
-  moodys: "- MOODY'S: Moody's Seasoned Aaa Corporate Bond Yield, valor más cercano a la fecha.",
 };
 
 /* Un estudio con muchos préstamos de fechas distintas puede tener más de 8 fechas de pacto
@@ -80,12 +77,12 @@ export function construirPromptTasasPrestamo(fechasPacto, anioInforme, trio = TR
   const clavesJson = series.map((s) => `"${s}": <número>`).join(', ');
   const fuentesJson = series.map((s) => `"${s}": "<url>"`).join(', ');
   return `Eres un asistente de investigación de precios de transferencia. Para cada una de
-las siguientes fechas de pacto de un préstamo intercompañía, busca el valor real y publicado
-de estas ${series.length} tasas/series de referencia:
+las siguientes fechas de desembolso de un préstamo intercompañía, busca el valor real y
+publicado de estas ${series.length} tasas/series de referencia:
 
 ${descripciones}
 
-Fechas de pacto a buscar (año del informe: ${anioInforme}):
+Fechas de desembolso a buscar (año del informe: ${anioInforme}):
 ${listaFechas}
 
 Reglas estrictas:
@@ -112,8 +109,8 @@ const esNumero = (v) => typeof v === 'number' && Number.isFinite(v);
  * `confiable` es el mismo criterio OR verificado en `comparablesEngine.js` para este
  * modelo: `groundingChunks.length>0 || webSearchQueries.length>0`. `disponible` lo decide
  * `serieDisponible` a partir de la fecha, nunca lo que la IA haya mandado — si la IA
- * devuelve un `sofr` para una fecha anterior a abril de 2018 (no debería, pero puede
- * equivocarse), se descarta: `valor` sale `null` y `disponible:false` igual.
+ * devuelve un `libor` para una fecha posterior al 30 de junio de 2023 (no debería, pero
+ * puede equivocarse), se descarta: `valor` sale `null` y `disponible:false` igual.
  */
 export function parsearRespuestaTasasPrestamo(texto, groundingChunks, webSearchQueries, trio = TRIOS_POR_DIRECCION.pasivo) {
   const datos = extraerJSON(texto);
@@ -161,7 +158,7 @@ export function combinarResultadosTasas(resultados) {
  * busca la IA (ver cabecera del archivo), así que `nuevo` nunca trae uno que fusionar — si
  * se tocara aquí, un "Buscar con IA" posterior borraría en silencio el valor que puso
  * `PrestamoTasas.jsx` al leer Firestore. Por la misma razón, cada serie de
- * `SERIES_CON_FUENTE_PROPIA` (PRIME, TMC) se conserva tal cual dentro de cada fecha:
+ * `SERIES_CON_FUENTE_PROPIA` (PRIME, TMC, SOFR, Moody's) se conserva tal cual dentro de cada fecha:
  * `seriesDePrompt` ya no las incluye, así que `valores` nunca trae una — pero sin
  * copiarlas explícitamente, `filaFusionada` (construida solo a partir de `claves`) las
  * perdería en vez de conservarlas.

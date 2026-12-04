@@ -1,9 +1,13 @@
-import React, { useState, useEffect } from 'react';
-import { Search, Loader2, CheckCircle2, AlertTriangle, ExternalLink } from 'lucide-react';
+import React, {
+  useState, useEffect, useRef,
+} from 'react';
+import {
+  Search, Loader2, CheckCircle2, AlertTriangle, ExternalLink, RefreshCw,
+} from 'lucide-react';
 import { consultarGeminiConBusqueda } from '../services/comparablesEngine';
 import {
   construirPromptTasasPrestamo, parsearRespuestaTasasPrestamo, fusionarTasasPrestamo,
-  trocearFechas, combinarResultadosTasas, SERIES_CON_FUENTE_PROPIA,
+  trocearFechas, combinarResultadosTasas, seriesDePrompt,
 } from '../services/prestamoTasasPrompts';
 import { serieDisponible, trioDeDireccion, aplicaRiesgoPais, ETIQUETAS_SERIE } from '../services/prestamoTasasCalculo';
 import {
@@ -13,7 +17,8 @@ import {
 import { direccionPrestamoEstudio } from '../services/tablasPrestamos';
 import { prestamoTasasCompleto } from '../services/flujoEstudio';
 import {
-  leerRiesgoPaisColombiaDamodaran, leerSeriePrimeBanrep, leerSerieTmcBanrep,
+  leerRiesgoPaisColombiaDamodaran, leerSeriePrimeBanrep, leerSerieTmcBanrep, leerSerieSofrNyFed,
+  leerSerieMoodysFred,
 } from '../services/firestoreRepo';
 import { valorVigenteEnFecha } from '../services/seriesTasasReferencia';
 
@@ -39,17 +44,46 @@ const seriesParaDireccion = (direccion) => [...trioDeDireccion(direccion), 'mood
    decimales y coma, como ya lo hace el resto del informe para estas tasas. */
 const pct = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3).replace('.', ',') + ' %' : '—');
 
-/** Autocompleta `tasas.porFecha[fecha][claveSerie]` para cada fecha de pacto que todavía no
- *  tenga valor propio ni corrección manual, leyendo una serie diaria guardada en Firestore
- *  con la forma `{fechaIso: valor}` (PRIME, TMC — ver `seriesTasasReferencia.js` y
- *  `firestoreRepo.js`). Generalizado porque PRIME y TMC comparten exactamente este
- *  mecanismo; lo único que cambia entre una y otra es cuál leer y si aplica para la
- *  dirección de este préstamo (`habilitada`). */
+/* Lista en español con "y" antes del último elemento ("Prime, TMC y SOFR"), para el aviso
+ * de "Leyendo X de la base de datos..." cuando más de una serie está cargando a la vez. */
+const formatoListaY = (items) => (
+  items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} y ${items[items.length - 1]}`
+);
+
+/** Autocompleta `tasas.porFecha[fecha][claveSerie]` para cada fecha (de desembolso, o de
+ *  pacto si el préstamo no trae desembolso — ver `fechasPactoUnicas` en
+ *  tablasPrestamoTasas.js) que todavía no tenga valor propio ni corrección manual, leyendo
+ *  una serie guardada en Firestore con la
+ *  forma `{fechaIso: valor}` (PRIME, TMC, SOFR, Moody's — ver `seriesTasasReferencia.js` y
+ *  `firestoreRepo.js`). Generalizado porque las cuatro comparten exactamente este mecanismo;
+ *  lo único que cambia entre una y otra es cuál leer, si aplica para la dirección de este
+ *  préstamo (`habilitada`) y cuántos días hacia atrás buscar un valor vigente
+ *  (`maxDiasAtras`: 10 por defecto para las series diarias, 31 para Moody's, que es
+ *  mensual y queda mapeada siempre al día 01 de cada mes).
+ *
+ *  `tasasRef` (no `tasas` directo) es lo que arma el guardado dentro del `.then()`: con
+ *  prime/tmc/sofr/moodys (y el riesgoPaís aparte) resolviendo cada uno su propia promesa en
+ *  paralelo, usar la `tasas` cerrada en el momento en que el efecto arrancó pisaría el
+ *  guardado que ya hubiera hecho un hermano que resolvió primero (las cuatro/cinco parten
+ *  del mismo `tasas` de montaje). `tasasRef.current` siempre apunta al valor más reciente
+ *  (ver el efecto que lo actualiza en el componente), así que cada guardado parte de lo que
+ *  de verdad hay guardado ahora, no de una foto vieja. */
 function useAutocompletarSerieDiaria({
-  habilitada, claveSerie, lector, fechas, tasas, guardarTasas,
+  habilitada, claveSerie, lector, fechas, tasas, tasasRef, guardarTasas, maxDiasAtras = 10,
 }) {
   const [cargando, setCargando] = useState(false);
   const [mensaje, setMensaje] = useState('');
+  const [fechasRecargando, setFechasRecargando] = useState(() => new Set());
+
+  /* Firma de qué tan llena/bloqueada está ESTA serie en cada fecha — no solo qué fechas hay
+     (`fechas.join('|')`, el otro dependency de abajo): si el analista borra un valor
+     (`handleCambiarValor` ya no lo deja marcado `editadoManualmente` al dejarlo vacío — ver
+     ese comentario), la firma cambia y el efecto se vuelve a disparar ahí mismo, sin esperar
+     a recargar la página, e intenta traerlo de Firestore de nuevo. */
+  const firma = fechas.map((fecha) => {
+    const campo = tasas.porFecha?.[fecha]?.[claveSerie];
+    return campo?.editadoManualmente ? 'M' : (typeof campo?.valor === 'number' ? 'V' : '_');
+  }).join('');
 
   useEffect(() => {
     if (!habilitada || !fechas.length) return undefined;
@@ -68,12 +102,13 @@ function useAutocompletarSerieDiaria({
           setMensaje('⚠ Todavía no hay datos en la base de datos — escríbala a mano.');
           return;
         }
-        const porFechaActualizado = { ...tasas.porFecha };
+        const tasasActuales = tasasRef.current;
+        const porFechaActualizado = { ...tasasActuales.porFecha };
         let huboCambios = false;
         fechas.forEach((fecha) => {
           const actualFecha = porFechaActualizado[fecha] || {};
           if (actualFecha[claveSerie]?.editadoManualmente || typeof actualFecha[claveSerie]?.valor === 'number') return;
-          const valor = valorVigenteEnFecha(serie.datos, fecha);
+          const valor = valorVigenteEnFecha(serie.datos, fecha, maxDiasAtras);
           if (valor == null) return;
           huboCambios = true;
           porFechaActualizado[fecha] = {
@@ -81,7 +116,7 @@ function useAutocompletarSerieDiaria({
             [claveSerie]: { valor, confiable: true, fuenteUrl: serie.fuenteUrl, editadoManualmente: false },
           };
         });
-        if (huboCambios) guardarTasas({ ...tasas, porFecha: porFechaActualizado });
+        if (huboCambios) guardarTasas({ ...tasasActuales, porFecha: porFechaActualizado });
         setMensaje('');
       })
       .catch((err) => {
@@ -91,9 +126,54 @@ function useAutocompletarSerieDiaria({
       .finally(() => { if (!cancelado) setCargando(false); });
     return () => { cancelado = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [habilitada, fechas.join('|')]);
+  }, [habilitada, fechas.join('|'), firma]);
 
-  return { cargando, mensaje };
+  /* Botón "Traer de la base de datos" (pedido explícito del usuario, 2026-12-04): a
+     diferencia del efecto automático de arriba —que solo llena lo que está vacío y nunca
+     pisa `editadoManualmente`—, esto SIEMPRE sobreescribe el valor de esa fecha con lo que
+     haya en Firestore: el analista lo pide a propósito, así que una corrección manual o un
+     valor ya traído dejan de importar. */
+  const recargarFecha = async (fecha) => {
+    setFechasRecargando((actual) => new Set(actual).add(fecha));
+    try {
+      const serie = await lector();
+      if (!serie?.datos) {
+        setMensaje('⚠ Todavía no hay datos en la base de datos — escríbala a mano.');
+        return;
+      }
+      const valor = valorVigenteEnFecha(serie.datos, fecha, maxDiasAtras);
+      if (valor == null) {
+        setMensaje('⚠ No hay un valor vigente para esa fecha en la base de datos — escríbala a mano.');
+        return;
+      }
+      const tasasActuales = tasasRef.current;
+      const actualFecha = tasasActuales.porFecha?.[fecha] || {};
+      guardarTasas({
+        ...tasasActuales,
+        porFecha: {
+          ...tasasActuales.porFecha,
+          [fecha]: {
+            ...actualFecha,
+            [claveSerie]: { valor, confiable: true, fuenteUrl: serie.fuenteUrl, editadoManualmente: false },
+          },
+        },
+      });
+      setMensaje('');
+    } catch (err) {
+      console.error(`No se pudo traer la serie "${claveSerie}" en Firestore:`, err);
+      setMensaje('⚠ No se pudo traer el valor automáticamente — inténtelo de nuevo.');
+    } finally {
+      setFechasRecargando((actual) => {
+        const siguiente = new Set(actual);
+        siguiente.delete(fecha);
+        return siguiente;
+      });
+    }
+  };
+
+  return {
+    cargando, mensaje, recargarFecha, recargandoFecha: (fecha) => fechasRecargando.has(fecha),
+  };
 }
 
 export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
@@ -103,6 +183,16 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
   const [mensajeRiesgoPais, setMensajeRiesgoPais] = useState('');
 
   const tasas = study.tasasPrestamo || { riesgoPais: {}, porFecha: {} };
+  /* Ver el comentario de `useAutocompletarSerieDiaria`: los guardados asíncronos (Riesgo
+     País + prime/tmc/sofr/moodys) deben partir de la `tasas` más reciente al resolver, no
+     de la que estaba cerrada cuando cada efecto arrancó — si no, el que resuelve después
+     pisa el guardado del que resolvió antes. Se actualiza en cada render (abajo), pero eso
+     solo cubre la staleness ENTRE renders: si dos de los cinco efectos resuelven en el mismo
+     tick, antes de que React re-renderice, esto no alcanza a actualizarse entre uno y otro
+     — por eso `guardarTasas` (más abajo) TAMBIÉN lo actualiza de forma síncrona en cuanto se
+     llama, sin esperar al próximo render. */
+  const tasasRef = useRef(tasas);
+  tasasRef.current = tasas;
   const fechas = fechasPactoUnicas(study);
   const { ok: completo, faltantes: faltantesTasas } = prestamoTasasCompleto(study);
   const direccion = direccionPrestamoEstudio(study);
@@ -110,13 +200,28 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
   const series = seriesParaDireccion(direccion);
   const riesgoPaisAplica = aplicaRiesgoPais(direccion);
 
-  const guardarTasas = (siguiente) => updateStudy({ tasasPrestamo: siguiente });
+  /* Actualiza `tasasRef.current` de forma SÍNCRONA, no solo al re-renderizar (ver el
+     comentario de `tasasRef` más arriba): si dos de los cinco efectos (riesgoPaís +
+     prime/tmc/sofr/moodys) resuelven su promesa en el mismo tick, antes de que React
+     alcance a re-renderizar, el segundo en ejecutar su `.then()` debe ver ya el guardado
+     del primero — JS es de un solo hilo, así que dos `.then()` nunca corren a la vez, pero
+     sin este guardado síncrono el segundo leería `tasasRef.current` todavía con el valor
+     de montaje (el `tasas = tasas` del render solo se actualiza en el *siguiente* render, no
+     entre dos microtareas consecutivas) y su `{...tasasActuales, ...}` perdería en silencio
+     lo que el primero acababa de guardar. */
+  const guardarTasas = (siguiente) => {
+    tasasRef.current = siguiente;
+    updateStudy({ tasasPrestamo: siguiente });
+  };
 
   /* El Riesgo País ya NO se busca con "Buscar con IA" (ver prestamoTasasPrompts.js): se
      lee de Firestore (riesgoPaisDamodaran, actualizado dos veces al año desde el archivo
      de Damodaran/NYU Stern) apenas hace falta, sin que el analista tenga que pedirlo. Solo
      se intenta mientras no haya ya un valor y nadie lo haya corregido a mano — una vez
      lleno, este efecto no vuelve a tocarlo. */
+  const firmaRiesgoPais = tasas.riesgoPais?.editadoManualmente
+    ? 'M' : (typeof tasas.riesgoPais?.valor === 'number' ? 'V' : '_');
+
   useEffect(() => {
     if (!riesgoPaisAplica) return undefined;
     if (tasas.riesgoPais?.editadoManualmente) return undefined;
@@ -129,7 +234,7 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
         if (cancelado) return;
         if (datos && typeof datos.crp === 'number') {
           guardarTasas({
-            ...tasas,
+            ...tasasRef.current,
             riesgoPais: {
               valor: datos.crp * 100,
               confiable: true,
@@ -149,20 +254,47 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
       .finally(() => { if (!cancelado) setCargandoRiesgoPais(false); });
     return () => { cancelado = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [riesgoPaisAplica]);
+  }, [riesgoPaisAplica, firmaRiesgoPais]);
 
-  /* PRIME y TMC ya NO se buscan con "Buscar con IA" (ver prestamoTasasPrompts.js): se leen
-     de Firestore (seriesTasasReferencia/prime, Banco de la República/SUAMECA; y
-     seriesTasasReferencia/tmc, API SDMX oficial del Banco de la República — ambas
-     actualizadas a diario) apenas hace falta. TMC solo aplica al trío pasivo
+  /* PRIME, TMC, SOFR y Moody's ya NO se buscan con "Buscar con IA" (ver
+     prestamoTasasPrompts.js): se leen de Firestore (seriesTasasReferencia/prime, Banco de
+     la República/SUAMECA; seriesTasasReferencia/tmc, API SDMX oficial del Banco de la
+     República; seriesTasasReferencia/sofr, Federal Reserve Bank of New York; y
+     seriesTasasReferencia/moodys, FRED/Federal Reserve Bank of St. Louis — las cuatro
+     actualizadas a diario) apenas hace falta. TMC y SOFR solo aplican al trío pasivo
      (TRIOS_POR_DIRECCION en prestamoTasasCalculo.js), por eso `habilitada` depende de
-     `trio`; PRIME está en los dos tríos, así que siempre está habilitada. */
-  const { cargando: cargandoPrime, mensaje: mensajePrime } = useAutocompletarSerieDiaria({
-    habilitada: true, claveSerie: 'prime', lector: leerSeriePrimeBanrep, fechas, tasas, guardarTasas,
+     `trio`; PRIME y Moody's acompañan a los dos tríos, así que siempre están habilitadas. */
+  const {
+    cargando: cargandoPrime, mensaje: mensajePrime, recargarFecha: recargarFechaPrime, recargandoFecha: recargandoFechaPrime,
+  } = useAutocompletarSerieDiaria({
+    habilitada: true, claveSerie: 'prime', lector: leerSeriePrimeBanrep, fechas, tasas, tasasRef, guardarTasas,
   });
-  const { cargando: cargandoTmc, mensaje: mensajeTmc } = useAutocompletarSerieDiaria({
-    habilitada: trio.includes('tmc'), claveSerie: 'tmc', lector: leerSerieTmcBanrep, fechas, tasas, guardarTasas,
+  const {
+    cargando: cargandoTmc, mensaje: mensajeTmc, recargarFecha: recargarFechaTmc, recargandoFecha: recargandoFechaTmc,
+  } = useAutocompletarSerieDiaria({
+    habilitada: trio.includes('tmc'), claveSerie: 'tmc', lector: leerSerieTmcBanrep, fechas, tasas, tasasRef, guardarTasas,
   });
+  const {
+    cargando: cargandoSofr, mensaje: mensajeSofr, recargarFecha: recargarFechaSofr, recargandoFecha: recargandoFechaSofr,
+  } = useAutocompletarSerieDiaria({
+    habilitada: trio.includes('sofr'), claveSerie: 'sofr', lector: leerSerieSofrNyFed, fechas, tasas, tasasRef, guardarTasas,
+  });
+  const {
+    cargando: cargandoMoodys, mensaje: mensajeMoodys, recargarFecha: recargarFechaMoodys, recargandoFecha: recargandoFechaMoodys,
+  } = useAutocompletarSerieDiaria({
+    habilitada: true, claveSerie: 'moodys', lector: leerSerieMoodysFred, fechas, tasas, tasasRef, guardarTasas, maxDiasAtras: 31,
+  });
+
+  /* Mapa clave → función/estado de "Traer de la base de datos", para el botón de cada
+     campo en la grilla de más abajo — solo cubre las series con fuente propia (PRIME/TMC/
+     SOFR/Moody's); CIRR/LIBOR no tienen botón porque no hay de dónde traerlas (se buscan
+     con IA). */
+  const recargarPorClave = {
+    prime: recargarFechaPrime, tmc: recargarFechaTmc, sofr: recargarFechaSofr, moodys: recargarFechaMoodys,
+  };
+  const recargandoPorClave = {
+    prime: recargandoFechaPrime, tmc: recargandoFechaTmc, sofr: recargandoFechaSofr, moodys: recargandoFechaMoodys,
+  };
 
   /* '' -> null (campo vacío); cualquier otra cosa no numérica -> null también, nunca NaN
      guardado en el estudio (un <input type="number"> ya filtra casi todo, pero no pegar un
@@ -175,6 +307,10 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
     return Number.isFinite(n) ? n : null;
   };
 
+  /* `editadoManualmente` solo se marca si de verdad queda un valor escrito a mano: al
+     borrar el campo (`valor === null`) se destraba, para que el efecto automático de
+     arriba (o el botón "Traer de la base de datos") puedan volver a llenarlo sin esperar a
+     que el analista recargue la página — pedido explícito del usuario (2026-12-04). */
   const handleCambiarValor = (fecha, serie, crudo) => {
     const valor = valorDesdeInput(crudo);
     const porFechaActual = tasas.porFecha?.[fecha] || {};
@@ -184,7 +320,7 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
         ...tasas.porFecha,
         [fecha]: {
           ...porFechaActual,
-          [serie]: { valor, editadoManualmente: true, confiable: false, fuenteUrl: null },
+          [serie]: { valor, editadoManualmente: valor !== null, confiable: false, fuenteUrl: null },
         },
       },
     });
@@ -194,11 +330,52 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
     const valor = valorDesdeInput(crudo);
     guardarTasas({
       ...tasas,
-      riesgoPais: { valor, editadoManualmente: true, confiable: false, fuenteUrl: null },
+      riesgoPais: { valor, editadoManualmente: valor !== null, confiable: false, fuenteUrl: null },
     });
   };
 
+  /* Botón "Traer de la base de datos" para el Riesgo País — mismo criterio que
+     `recargarFecha` de `useAutocompletarSerieDiaria`: sobreescribe sin mirar
+     `editadoManualmente`, porque el analista lo pidió a propósito. */
+  const recargarRiesgoPais = async () => {
+    setCargandoRiesgoPais(true);
+    try {
+      const datos = await leerRiesgoPaisColombiaDamodaran();
+      if (datos && typeof datos.crp === 'number') {
+        guardarTasas({
+          ...tasasRef.current,
+          riesgoPais: {
+            valor: datos.crp * 100,
+            confiable: true,
+            fuenteUrl: datos.fuenteUrl || URL_FUENTE_DAMODARAN,
+            editadoManualmente: false,
+          },
+        });
+        setMensajeRiesgoPais('');
+      } else {
+        setMensajeRiesgoPais('⚠ Todavía no hay un valor de Damodaran en la base de datos — escríbalo a mano.');
+      }
+    } catch (err) {
+      console.error('No se pudo traer el Riesgo País de Damodaran en Firestore:', err);
+      setMensajeRiesgoPais('⚠ No se pudo traer el valor automáticamente — inténtelo de nuevo.');
+    } finally {
+      setCargandoRiesgoPais(false);
+    }
+  };
+
+  /* Lo que de verdad le queda por pedir a la IA para este trío — hoy, CIRR/LIBOR en el
+     trío activo; en el pasivo, un arreglo vacío (PRIME/TMC/SOFR/Moody's ya tienen fuente
+     propia, ver prestamoTasasPrompts.js), caso en el que el botón se deshabilita más abajo. */
+  const seriesPorBuscar = seriesDePrompt(trio);
+  /* El resto de `series` (ver `seriesParaDireccion` más arriba) ya tiene fuente propia para
+     este trío — PRIME y Moody's siempre, TMC/SOFR solo en el trío pasivo. */
+  const etiquetasFuentePropia = series
+    .map(({ clave }) => clave)
+    .filter((clave) => !seriesPorBuscar.includes(clave))
+    .map((clave) => ETIQUETAS_SERIE[clave]);
+
   const handleBuscarConIA = async () => {
+    if (!seriesPorBuscar.length) return;
     setBuscando(true);
     const lotes = trocearFechas(fechas);
     try {
@@ -207,10 +384,8 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
         if (lotes.length > 1) {
           setMensaje(`Buscando tasas con Inteligencia Artificial... lote ${i + 1} de ${lotes.length}`);
         } else {
-          const nombresBuscadosPorIA = trio
-            .filter((s) => !SERIES_CON_FUENTE_PROPIA.has(s))
-            .map((s) => ETIQUETAS_SERIE[s]);
-          setMensaje(`Buscando ${nombresBuscadosPorIA.join(', ')} y Moody's con Inteligencia Artificial...`);
+          const nombresBuscadosPorIA = seriesPorBuscar.map((s) => ETIQUETAS_SERIE[s]);
+          setMensaje(`Buscando ${formatoListaY(nombresBuscadosPorIA)} con Inteligencia Artificial...`);
         }
         const prompt = construirPromptTasasPrestamo(lotes[i], study.anio, trio);
         // Secuencial, no en paralelo: son varias fechas pidiendo lo mismo con
@@ -234,6 +409,13 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
   const tablaSeleccionadas = filasTablaTasasSeleccionadas(study);
   const tablaAjustadas = filasTablaAnalisisTasasAjustadas(study, tasas);
 
+  const etiquetasCargando = [
+    { etiqueta: 'Prime', cargando: cargandoPrime },
+    { etiqueta: 'TMC', cargando: cargandoTmc },
+    { etiqueta: 'SOFR', cargando: cargandoSofr },
+    { etiqueta: "Moody's", cargando: cargandoMoodys },
+  ].filter((s) => s.cargando).map((s) => s.etiqueta);
+
   return (
     <div className="space-y-6">
       <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-2">
@@ -241,7 +423,7 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
           Comparabilidad de tasas — Método PC
         </h2>
         <p className="text-xs text-zinc-500">
-          Para cada fecha de pacto, compare la tasa pactada contra tasas de mercado DE ESA
+          Para cada fecha de desembolso, compare la tasa pactada contra tasas de mercado DE ESA
           misma fecha — no las de hoy. Las tasas se pueden buscar con IA o escribir a mano;
           siempre quedan editables.
         </p>
@@ -264,14 +446,27 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
           <label className="text-xs font-semibold text-zinc-500 mb-1.5">
             Riesgo País Colombia (%) — un solo valor para todo el estudio
           </label>
-          <input
-            type="number" step="0.001"
-            disabled={!riesgoPaisAplica}
-            value={tasas.riesgoPais?.valor ?? ''}
-            onChange={(e) => handleCambiarRiesgoPais(e.target.value)}
-            placeholder="Ej: 2.845"
-            className={`${mostrarErrores && riesgoPaisAplica && faltantesTasas.riesgoPais ? CLASE_INPUT_FALTANTE : CLASE_INPUT_NORMAL} w-48`}
-          />
+          <div className="flex items-center gap-2 w-48">
+            <input
+              type="number" step="0.001"
+              disabled={!riesgoPaisAplica}
+              value={tasas.riesgoPais?.valor ?? ''}
+              onChange={(e) => handleCambiarRiesgoPais(e.target.value)}
+              placeholder="Ej: 2.845"
+              className={`${mostrarErrores && riesgoPaisAplica && faltantesTasas.riesgoPais ? CLASE_INPUT_FALTANTE : CLASE_INPUT_NORMAL} flex-1`}
+            />
+            {riesgoPaisAplica && (
+              <button
+                type="button"
+                onClick={recargarRiesgoPais}
+                disabled={cargandoRiesgoPais}
+                title="Traer de la base de datos"
+                className="shrink-0 p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-[#0FA3A1] hover:border-[#0FA3A1] disabled:opacity-50 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${cargandoRiesgoPais ? 'animate-spin' : ''}`} />
+              </button>
+            )}
+          </div>
           <p className="text-[10px] text-zinc-500 mt-1.5">
             {riesgoPaisAplica
               ? 'Country Risk Premium (Damodaran, NYU Stern) — se trae automáticamente de la base de datos, actualizada dos veces al año.'
@@ -296,11 +491,11 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
 
       <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h3 className="text-sm font-bold text-zinc-950 dark:text-zinc-50">Tasas por fecha de pacto</h3>
+          <h3 className="text-sm font-bold text-zinc-950 dark:text-zinc-50">Tasas por fecha de desembolso</h3>
           <button
             type="button"
             onClick={handleBuscarConIA}
-            disabled={buscando || !fechas.length}
+            disabled={buscando || !fechas.length || !seriesPorBuscar.length}
             className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0c8d8b] disabled:opacity-50 text-white text-xs font-semibold px-4 py-2.5 rounded-lg transition-colors shrink-0"
           >
             {buscando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
@@ -308,13 +503,14 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
           </button>
         </div>
         <p className="text-[10px] text-zinc-500 -mt-2">
-          PRIME y TMC se completan automáticamente desde el Banco de la República para cada fecha — las demás se buscan con el botón.
+          {seriesPorBuscar.length
+            ? `${formatoListaY(etiquetasFuentePropia)} se completan automáticamente desde sus fuentes oficiales para cada fecha — ${formatoListaY(seriesPorBuscar.map((s) => ETIQUETAS_SERIE[s]))} se busca${seriesPorBuscar.length > 1 ? 'n' : ''} con el botón.`
+            : `${formatoListaY(etiquetasFuentePropia)} se completan automáticamente desde sus fuentes oficiales — no queda ninguna tasa de este trío por buscar con IA.`}
         </p>
-        {(cargandoPrime || cargandoTmc) && (
+        {etiquetasCargando.length > 0 && (
           <p className="text-[10px] text-zinc-400 -mt-2 flex items-center gap-1">
             <Loader2 className="w-3 h-3 animate-spin" />
-            {cargandoPrime && cargandoTmc ? 'Leyendo Prime y TMC de la base de datos...'
-              : cargandoPrime ? 'Leyendo Prime de la base de datos...' : 'Leyendo TMC de la base de datos...'}
+            {`Leyendo ${formatoListaY(etiquetasCargando)} de la base de datos...`}
           </p>
         )}
         {!cargandoPrime && mensajePrime && (
@@ -322,6 +518,12 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
         )}
         {!cargandoTmc && mensajeTmc && (
           <p className="text-[10px] text-amber-600 dark:text-amber-500 -mt-2">{mensajeTmc}</p>
+        )}
+        {!cargandoSofr && mensajeSofr && (
+          <p className="text-[10px] text-amber-600 dark:text-amber-500 -mt-2">{mensajeSofr}</p>
+        )}
+        {!cargandoMoodys && mensajeMoodys && (
+          <p className="text-[10px] text-amber-600 dark:text-amber-500 -mt-2">{mensajeMoodys}</p>
         )}
         {mensaje && (
           <div className="p-3 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-900/50 text-zinc-600 dark:text-zinc-400">
@@ -348,14 +550,27 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
                             : <AlertTriangle className="w-3 h-3 text-amber-500" />
                         )}
                       </label>
-                      <input
-                        type="number" step="0.001"
-                        disabled={!disponible}
-                        value={campo.valor ?? ''}
-                        onChange={(e) => handleCambiarValor(fecha, clave, e.target.value)}
-                        placeholder={disponible ? '—' : 'No existía'}
-                        className={marcar ? CLASE_CELDA_FALTANTE : CLASE_CELDA_NORMAL}
-                      />
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number" step="0.001"
+                          disabled={!disponible}
+                          value={campo.valor ?? ''}
+                          onChange={(e) => handleCambiarValor(fecha, clave, e.target.value)}
+                          placeholder={disponible ? '—' : 'No existía'}
+                          className={`${marcar ? CLASE_CELDA_FALTANTE : CLASE_CELDA_NORMAL} flex-1`}
+                        />
+                        {disponible && recargarPorClave[clave] && (
+                          <button
+                            type="button"
+                            onClick={() => recargarPorClave[clave](fecha)}
+                            disabled={recargandoPorClave[clave](fecha)}
+                            title="Traer de la base de datos"
+                            className="shrink-0 p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-[#0FA3A1] hover:border-[#0FA3A1] disabled:opacity-50 transition-colors"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${recargandoPorClave[clave](fecha) ? 'animate-spin' : ''}`} />
+                          </button>
+                        )}
+                      </div>
                       {!disponible && (
                         <p className="text-[9px] text-zinc-400 mt-1">
                           {clave === 'sofr' ? 'SOFR no existía antes del 2/04/2018'
@@ -377,7 +592,7 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
           );
         })}
         {!fechas.length && (
-          <p className="text-xs text-zinc-500">No hay préstamos con fecha de pacto para analizar todavía.</p>
+          <p className="text-xs text-zinc-500">No hay préstamos con fecha de desembolso o de pacto para analizar todavía.</p>
         )}
       </div>
 

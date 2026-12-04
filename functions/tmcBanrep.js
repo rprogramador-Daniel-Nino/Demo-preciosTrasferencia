@@ -13,10 +13,13 @@
 // viene del API oficial del propio Banco de la República, diario, no de una búsqueda de
 // Gemini. A diario, mismo motivo que PRIME (primeBanrep.js): aunque la TMC solo cambia
 // cuando la Junta Directiva decide, el sistema necesita el valor de HOY disponible tan
-// pronto como se pacte un préstamo nuevo, y el costo de un GET diario es insignificante.
-const { getFirestore, Timestamp } = require('firebase-admin/firestore');
+// pronto como se pacte un préstamo nuevo, y el costo de un GET diario es insignificante. Se
+// escribe en Firestore solo lo que todavía no está mapeado (ver
+// seriesTasasReferenciaMerge.js) — pedido explícito del usuario (2026-12-04).
+const { getFirestore } = require('firebase-admin/firestore');
 const { asegurarAppFirebasePorDefecto } = require('./firebaseAdmin');
 const { extraerSerieTmc } = require('./tmcBanrepParser');
+const { guardarSerieSoloNuevos } = require('./seriesTasasReferenciaMerge');
 
 asegurarAppFirebasePorDefecto();
 
@@ -38,19 +41,19 @@ async function actualizarTmcBanrep() {
   }
 
   const db = getFirestore();
-  await db.doc(`${COLECCION}/${DOCUMENTO}`).set({
+  const resultado = await guardarSerieSoloNuevos(db, COLECCION, DOCUMENTO, {
     nombre: 'Tasa de Política Monetaria (TMC)',
     unidad: '%',
     fuente: 'Banco de la República de Colombia (API SDMX, BANREP.CIE:DF_TPM)',
     fuenteUrl: URL_FUENTE,
-    fechaInicial,
-    fechaFinal,
-    actualizadoEn: Timestamp.now(),
-    datos,
+    datosNuevos: datos,
   });
 
-  console.log(`tmcBanrep: ${puntosTotal} punto(s) guardados (${fechaInicial} a ${fechaFinal}).`);
-  return { puntosTotal, fechaInicial, fechaFinal };
+  console.log(
+    `tmcBanrep: ${resultado.nuevos} punto(s) nuevo(s) agregado(s) de ${puntosTotal} leído(s) `
+    + `(rango ${resultado.fechaInicial} a ${resultado.fechaFinal}).`,
+  );
+  return { puntosTotal, ...resultado };
 }
 
 module.exports = { actualizarTmcBanrep, URL_API, URL_FUENTE, COLECCION, DOCUMENTO };

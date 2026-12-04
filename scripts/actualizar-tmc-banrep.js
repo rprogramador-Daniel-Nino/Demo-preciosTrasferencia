@@ -43,8 +43,8 @@ async function main() {
   console.log('Consultando el API SDMX del Banco de la República (BANREP.CIE:DF_TPM)...');
   const resultado = await actualizarTmcBanrep();
   console.log(
-    `Listo: ${resultado.puntosTotal} punto(s) guardados en seriesTasasReferencia/tmc `
-    + `(${resultado.fechaInicial} a ${resultado.fechaFinal}).`,
+    `Listo: ${resultado.nuevos} punto(s) nuevo(s) agregado(s) de ${resultado.puntosTotal} leído(s) `
+    + `en seriesTasasReferencia/tmc (rango ${resultado.fechaInicial} a ${resultado.fechaFinal}).`,
   );
 }
 

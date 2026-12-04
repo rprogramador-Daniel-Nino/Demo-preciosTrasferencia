@@ -170,6 +170,14 @@ test('tasaEfectivaDeFila resuelve índice+spread cuando no hay tasaEA (Alciautos
   assert.strictEqual(tasaEfectivaDeFila(fila, tasasPrestamo), 5.535);
 });
 
+test('tasaEfectivaDeFila: con fechaDesembolso, busca el índice por esa fecha, no por fechaPacto', () => {
+  const fila = {
+    tasaEA: '', periodicidad: 'LIBOR + 1 punto', fechaPacto: '2018-06-30', fechaDesembolso: '2018-07-15',
+  };
+  const tasasPrestamo = { porFecha: { '2018-07-15': { libor: { valor: 4.535 } } } };
+  assert.strictEqual(tasaEfectivaDeFila(fila, tasasPrestamo), 5.535);
+});
+
 test('tasaEfectivaDeFila es null sin tasaEA, sin índice reconocible, o sin el valor del índice capturado', () => {
   assert.strictEqual(tasaEfectivaDeFila({ tasaEA: '', periodicidad: '' }, {}), null);
   assert.strictEqual(tasaEfectivaDeFila({ tasaEA: '', periodicidad: 'Tasa fija 5%' }, {}), null);

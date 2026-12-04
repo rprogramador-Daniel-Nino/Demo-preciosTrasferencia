@@ -37,14 +37,28 @@ function fechaCorta(iso) {
   return y && m && d ? `${d}/${m}/${y}` : SIN_DATO;
 }
 
+/* La fecha que de verdad determina qué tasa de mercado le corresponde a un préstamo: la del
+   DESEMBOLSO (cuándo se movió la plata), no la del pacto/contrato original — pedido
+   explícito del usuario (2026-12-04), confirmado con el Excel real de "Op. Préstamos
+   Vinculados Económ." (columna "Fecha de desembolso", `fechaDesembolso` en
+   excelPrestamosParser.js). Cae a `fechaPacto` solo si el Excel no trae desembolso para esa
+   fila (columna vacía) — nunca deja un préstamo sin ninguna fecha con la que buscar tasas.
+   La columna "Fecha original en la que se pactó" del Word (docxRelleno.js) NO cambia: sigue
+   mostrando `p.fechaPacto` tal cual, verificado contra el informe real de Autoland — esto
+   solo decide qué fecha se usa para la BÚSQUEDA/match de las tasas. */
+function fechaReferenciaTasas(p) {
+  return p.fechaDesembolso || p.fechaPacto;
+}
+
 export function fechasPactoUnicas(estudio) {
   if (!tienePrestamos(estudio)) return [];
   const vistas = new Set();
   const fechas = [];
   estudio.prestamos.forEach((p) => {
-    if (p.fechaPacto && !vistas.has(p.fechaPacto)) {
-      vistas.add(p.fechaPacto);
-      fechas.push(p.fechaPacto);
+    const fecha = fechaReferenciaTasas(p);
+    if (fecha && !vistas.has(fecha)) {
+      vistas.add(fecha);
+      fechas.push(fecha);
     }
   });
   return fechas;
@@ -62,7 +76,7 @@ export function filasTablaRangoIntercuartil(estudio, tasasPrestamo) {
   const trio = trioDeDireccion(direccion);
   const riesgoPais = aplicaRiesgoPais(direccion) ? tasasPrestamo?.riesgoPais?.valor : 0;
   const filas = estudio.prestamos.map((p) => {
-    const tasasFecha = tasasPrestamo?.porFecha?.[p.fechaPacto];
+    const tasasFecha = tasasPrestamo?.porFecha?.[fechaReferenciaTasas(p)];
     const totales = tasasFecha ? totalesPorFecha(tasasFecha, riesgoPais, trio) : null;
     return {
       /* Por fila, no una sola vez por estudio: cada préstamo puede traer su propio

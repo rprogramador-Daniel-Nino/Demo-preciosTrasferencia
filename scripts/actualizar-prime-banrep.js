@@ -42,8 +42,8 @@ async function main() {
   console.log('Consultando SUAMECA (Banco de la República)...');
   const resultado = await actualizarPrimeBanrep();
   console.log(
-    `Listo: ${resultado.puntosTotal} punto(s) guardados en seriesTasasReferencia/prime `
-    + `(${resultado.fechaInicial} a ${resultado.fechaFinal}).`,
+    `Listo: ${resultado.nuevos} punto(s) nuevo(s) agregado(s) de ${resultado.puntosTotal} leído(s) `
+    + `en seriesTasasReferencia/prime (rango ${resultado.fechaInicial} a ${resultado.fechaFinal}).`,
   );
 }
 

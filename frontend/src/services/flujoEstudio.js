@@ -67,7 +67,12 @@ function fechasPactoDirecto(study) {
   const vistas = new Set();
   const fechas = [];
   study.prestamos.forEach((p) => {
-    if (p?.fechaPacto && !vistas.has(p.fechaPacto)) { vistas.add(p.fechaPacto); fechas.push(p.fechaPacto); }
+    // Fecha de DESEMBOLSO, cayendo a fechaPacto si el préstamo no trae desembolso — mismo
+    // criterio que `fechaReferenciaTasas` en tablasPrestamoTasas.js (pedido explícito del
+    // usuario, 2026-12-04): el requisito de completitud debe exigir las tasas por la misma
+    // fecha que de verdad se usa para buscarlas/guardarlas, no por la de pacto.
+    const fecha = p?.fechaDesembolso || p?.fechaPacto;
+    if (fecha && !vistas.has(fecha)) { vistas.add(fecha); fechas.push(fecha); }
   });
   return fechas;
 }

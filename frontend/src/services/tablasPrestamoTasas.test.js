@@ -53,6 +53,18 @@ test('fechasPactoUnicas: vacío si el estudio no tiene préstamos', () => {
   assert.deepStrictEqual(fechasPactoUnicas(null), []);
 });
 
+test('fechasPactoUnicas: con fechaDesembolso, usa esa fecha para buscar/guardar tasas, no la de pacto', () => {
+  const conDesembolso = {
+    ...ESTUDIO_PRESTAMO,
+    prestamos: [{ ...PRESTAMOS_AUTOLAND[0], fechaDesembolso: '2020-11-03' }],
+  };
+  assert.deepStrictEqual(fechasPactoUnicas(conDesembolso), ['2020-11-03']);
+});
+
+test('fechasPactoUnicas: sin fechaDesembolso, cae a fechaPacto (compatibilidad con datos sin esa columna)', () => {
+  assert.deepStrictEqual(fechasPactoUnicas(ESTUDIO_PRESTAMO), ['2020-10-27', '2022-07-07']);
+});
+
 /* ══════ filasTablaRangoIntercuartil (Tabla 6/20) ══════ */
 
 test('filasTablaRangoIntercuartil: null cuando el estudio no es de tipo préstamo', () => {
@@ -80,6 +92,28 @@ test('filasTablaRangoIntercuartil: reproduce el rango exacto del documento real 
 test('filasTablaRangoIntercuartil: sin tasas capturadas para esa fecha, el rango sale null', () => {
   const t = filasTablaRangoIntercuartil(ESTUDIO_PRESTAMO, null);
   assert.strictEqual(t.filas[0].rango, null);
+});
+
+test('filasTablaRangoIntercuartil: el rango se busca por fechaDesembolso, no por fechaPacto, cuando hay desembolso', () => {
+  const estudio = {
+    ...ESTUDIO_PRESTAMO,
+    prestamos: [{ ...PRESTAMOS_AUTOLAND[0], fechaDesembolso: '2020-11-03' }],
+  };
+  const tasas = {
+    riesgoPais: { valor: 2.845 },
+    porFecha: {
+      '2020-11-03': {
+        prime: { valor: 3.250 }, tmc: { valor: 1.750 }, sofr: { valor: 0.090 }, moodys: { valor: 1.560 },
+      },
+    },
+  };
+  const t = filasTablaRangoIntercuartil(estudio, tasas);
+  const fila = t.filas[0];
+  // La columna "Fecha original en la que se pactó" del Word no cambia: sigue mostrando la
+  // fecha de pacto — ver docxRelleno.js. Solo el RANGO se busca por fecha de desembolso.
+  assert.strictEqual(fila.fechaPacto, '27/10/2020');
+  assert.ok(fila.rango, 'el rango sí debe encontrarse, buscado por fechaDesembolso (2020-11-03)');
+  assert.ok(Math.abs(fila.rango.minimo - 5.411) < 0.001);
 });
 
 /* ══════ filasTablaTasasSeleccionadas (Tabla 18) ══════ */

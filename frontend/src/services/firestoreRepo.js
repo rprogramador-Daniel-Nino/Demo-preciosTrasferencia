@@ -708,6 +708,23 @@ export async function leerSerieTmcBanrep() {
   return instantanea.exists() ? instantanea.data() : null;
 }
 
+/** Serie histórica de SOFR (Federal Reserve Bank of New York) para `PrestamoTasas.jsx` —
+ *  misma forma que `leerSeriePrimeBanrep`/`leerSerieTmcBanrep`. Lo actualiza
+ *  `functions/sofrNyFed.js` a diario. `null` si el cron todavía no corrió. */
+export async function leerSerieSofrNyFed() {
+  const instantanea = await getDoc(doc(db, SERIES_TASAS_REFERENCIA, 'sofr'));
+  return instantanea.exists() ? instantanea.data() : null;
+}
+
+/** Serie histórica de Moody's Seasoned Aaa Corporate Bond Yield (FRED, Federal Reserve Bank
+ *  of St. Louis, serie AAA) para `PrestamoTasas.jsx` — misma forma que las anteriores, pero
+ *  MENSUAL (una fecha por mes, siempre día 01) en vez de diaria. Lo actualiza
+ *  `functions/moodysFred.js` a diario. `null` si el cron todavía no corrió. */
+export async function leerSerieMoodysFred() {
+  const instantanea = await getDoc(doc(db, SERIES_TASAS_REFERENCIA, 'moodys'));
+  return instantanea.exists() ? instantanea.data() : null;
+}
+
 const NARRATIVA_MACRO_ESTUDIO = 'narrativaMacroPorEstudio';
 
 /** Narrativa macro redactada en vivo para ESTE estudio (no el documento global

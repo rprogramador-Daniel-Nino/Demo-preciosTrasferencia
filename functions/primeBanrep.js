@@ -19,13 +19,16 @@
 // sistema necesita el valor de HOY disponible tan pronto como se pacte un préstamo nuevo.
 // El costo es un GET simple sin ninguna API de pago de por medio — SUAMECA siempre
 // devuelve la serie completa en una sola llamada (confirmado: pedir más puntos de los que
-// existen no falla, solo da lo que hay), así que cada corrida sobreescribe todo el mapa,
-// sin lógica incremental.
+// existen no falla, solo da lo que hay). Se escribe en Firestore solo lo que todavía no
+// está mapeado (ver seriesTasasReferenciaMerge.js) — pedido explícito del usuario
+// (2026-12-04): cada corrida vuelve a descargar el histórico completo, pero reescribir el
+// documento entero a diario no hace falta.
 const https = require('https');
 const tls = require('tls');
-const { getFirestore, Timestamp } = require('firebase-admin/firestore');
+const { getFirestore } = require('firebase-admin/firestore');
 const { asegurarAppFirebasePorDefecto } = require('./firebaseAdmin');
 const { extraerSeriePrime } = require('./primeBanrepParser');
+const { guardarSerieSoloNuevos } = require('./seriesTasasReferenciaMerge');
 
 asegurarAppFirebasePorDefecto();
 
@@ -123,19 +126,19 @@ async function actualizarPrimeBanrep() {
   }
 
   const db = getFirestore();
-  await db.doc(`${COLECCION}/${DOCUMENTO}`).set({
+  const resultado = await guardarSerieSoloNuevos(db, COLECCION, DOCUMENTO, {
     nombre: 'Prime',
     unidad: '%',
     fuente: 'Bloomberg (vía Banco de la República, SUAMECA, serie 88)',
     fuenteUrl: URL_FUENTE,
-    fechaInicial,
-    fechaFinal,
-    actualizadoEn: Timestamp.now(),
-    datos,
+    datosNuevos: datos,
   });
 
-  console.log(`primeBanrep: ${puntosTotal} punto(s) guardados (${fechaInicial} a ${fechaFinal}).`);
-  return { puntosTotal, fechaInicial, fechaFinal };
+  console.log(
+    `primeBanrep: ${resultado.nuevos} punto(s) nuevo(s) agregado(s) de ${puntosTotal} leído(s) `
+    + `(rango ${resultado.fechaInicial} a ${resultado.fechaFinal}).`,
+  );
+  return { puntosTotal, ...resultado };
 }
 
 module.exports = { actualizarPrimeBanrep, URL_API, URL_FUENTE, COLECCION, DOCUMENTO };

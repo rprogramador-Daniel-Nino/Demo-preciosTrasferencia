@@ -147,6 +147,8 @@ export function tasaEfectivaDeFila(fila, tasasPrestamo) {
 
   const { indice, spreadPct } = parsearIndiceSpread(f.periodicidad || f.tasaPactada);
   if (!indice) return null;
-  const valorIndice = tasasPrestamo?.porFecha?.[f.fechaPacto]?.[indice]?.valor;
+  // Igual que tablasPrestamoTasas.js: se busca por fecha de DESEMBOLSO, cayendo a fechaPacto
+  // si el préstamo no trae desembolso — pedido explícito del usuario (2026-12-04).
+  const valorIndice = tasasPrestamo?.porFecha?.[f.fechaDesembolso || f.fechaPacto]?.[indice]?.valor;
   return esNumero(valorIndice) ? valorIndice + spreadPct : null;
 }

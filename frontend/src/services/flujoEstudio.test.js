@@ -154,6 +154,28 @@ test('prestamoTasasCompleto: verdadero con todas las fechas llenas', () => {
   assert.deepStrictEqual(r.faltantes.porFecha, {});
 });
 
+test('prestamoTasasCompleto: con fechaDesembolso, exige las tasas por esa fecha, no por fechaPacto', () => {
+  const conDesembolso = {
+    prestamos: [{ fechaPacto: '2020-10-27', fechaDesembolso: '2020-11-03' }],
+    tasasPrestamo: {
+      riesgoPais: { valor: 2.845 },
+      porFecha: { '2020-11-03': TASAS_COMPLETAS.porFecha['2020-10-27'] },
+    },
+  };
+  assert.strictEqual(prestamoTasasCompleto(conDesembolso).ok, true, 'completo porque 2020-11-03 (desembolso) sí está lleno');
+
+  const soloPactoLleno = {
+    prestamos: [{ fechaPacto: '2020-10-27', fechaDesembolso: '2020-11-03' }],
+    tasasPrestamo: {
+      riesgoPais: { valor: 2.845 },
+      porFecha: { '2020-10-27': TASAS_COMPLETAS.porFecha['2020-10-27'] }, // llenado por la fecha equivocada
+    },
+  };
+  const r = prestamoTasasCompleto(soloPactoLleno);
+  assert.strictEqual(r.ok, false, 'incompleto: lo que hay guardado es para fechaPacto, no para fechaDesembolso');
+  assert.ok(r.faltantes.porFecha['2020-11-03'], 'exige la fecha de desembolso, no la de pacto');
+});
+
 test('prestamoTasasCompleto: no exige sofr si la única fecha de pacto es anterior a abril de 2018', () => {
   const prestamoViejo = {
     prestamos: [{ fechaPacto: '2015-01-15' }],
