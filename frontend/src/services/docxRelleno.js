@@ -1716,6 +1716,34 @@ export function localizarBloquesTabla(xml, nombres) {
   return candidatosBloqueTabla(xml, nombres);
 }
 
+/**
+ * Descarta los candidatos de `localizarBloquesTabla` que se solapan, quedándose con el MÁS
+ * ANCHO de cada grupo — misma necesidad que ya resolvían, cada uno por su cuenta, el bloque
+ * de Rango Intercuartil/Tabla de rangos y el de las tablas del motor de márgenes: una misma
+ * tabla física puede calzar por las DOS vías de `candidatosBloqueTabla` —el párrafo que la
+ * precede («Tabla 19. …») Y su propia primera fila, si esa fila repite el nombre (un banner
+ * como «PRÉSTAMO DE X», o un encabezado de columna que por casualidad contiene la clave)—.
+ * La segunda es un candidato ANIDADO dentro del primero: mismo `fin`, `inicio` posterior. Sin
+ * descartarlo, un bucle que reemplaza "cada bloque encontrado" sustituye la MISMA tabla dos
+ * veces, y la segunda vuelta usa un `fin` que la primera sustitución ya dejó sin vigencia —
+ * reportado el 2026-12-05 contra un estudio real: la Tabla 19 salía con una sola fila
+ * (TASA MONETARIA COLOM) en vez de las tres del trío, porque el candidato anidado le cortaba
+ * la tabla recién insertada a mitad de la segunda fila.
+ *
+ * @param {Array<{inicio:number, fin:number}>} bloques  ya pueden venir desordenados.
+ * @returns {Array<{inicio:number, fin:number}>} en el mismo orden en que aparecen en el documento.
+ */
+export function bloquesSinSolape(bloques) {
+  const ordenados = [...(bloques || [])].sort((a, b) => a.inicio - b.inicio);
+  const sinSolape = [];
+  for (const b of ordenados) {
+    const anterior = sinSolape[sinSolape.length - 1];
+    if (anterior && b.inicio < anterior.fin) continue;
+    sinSolape.push(b);
+  }
+  return sinSolape;
+}
+
 /* Si justo después de `cursor` viene una tabla —saltando párrafos vacíos, marcas de
    libro y avisos del corrector, igual que `localizarBloqueTabla`—, el índice donde
    termina esa tabla; si no, -1. */
@@ -3271,7 +3299,7 @@ export function actualizarTablasOperacionesOoxml(xml, estudio, avisos) {
        así que el hueco pasaba desapercibido; el banner con el nombre del contribuyente SÍ
        es dato del cliente y se quedaba con el de la plantilla base. */
     doc.aplicar((xmlActual) => {
-      const bloques = localizarBloquesTabla(xmlActual, NOMBRE_TABLA_TASAS_SELECCIONADAS);
+      const bloques = bloquesSinSolape(localizarBloquesTabla(xmlActual, NOMBRE_TABLA_TASAS_SELECCIONADAS));
       if (!bloques.length) {
         if (Array.isArray(avisos)) avisos.push(NOMBRE_TABLA_TASAS_SELECCIONADAS);
         return xmlActual;
@@ -3305,7 +3333,7 @@ export function actualizarTablasOperacionesOoxml(xml, estudio, avisos) {
        2026-12-04 contra un estudio real cuyas fechas y porcentajes no correspondían a
        ningún préstamo de este contribuyente. */
     doc.aplicar((xmlActual) => {
-      const bloques = localizarBloquesTabla(xmlActual, NOMBRE_TABLA_ANALISIS_TASAS_AJUSTADAS);
+      const bloques = bloquesSinSolape(localizarBloquesTabla(xmlActual, NOMBRE_TABLA_ANALISIS_TASAS_AJUSTADAS));
       if (!bloques.length) {
         if (Array.isArray(avisos)) avisos.push(NOMBRE_TABLA_ANALISIS_TASAS_AJUSTADAS);
         return xmlActual;

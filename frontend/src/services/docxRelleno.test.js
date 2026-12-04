@@ -4920,6 +4920,24 @@ test('préstamo: la Tabla 18 "Tasas seleccionadas" se sustituye con el trío rea
   assert.ok(texto.includes('Aceptado'));
 });
 
+test('préstamo: la Tabla 18 trae el trío completo cuando la plantilla original repite el título en un renglón-banner', () => {
+  /* Mismo bug que el de la Tabla 19 (reportado el 2026-12-05): si la primera fila de la
+     tabla repite el título EXACTO, `candidatosBloqueTabla` encuentra un candidato anidado
+     además del candidato por el párrafo —`bloquesSinSolape` descarta el anidado. */
+  const xml = '<w:p><w:t>Tabla 18. Tasas seleccionadas</w:t></w:p>'
+    + '<w:tbl>'
+    + '<w:tr><w:tc><w:p><w:t>Tasas seleccionadas</w:t></w:p></w:tc></w:tr>'
+    + '<w:tr><w:tc><w:p><w:t>PRÉSTAMO DE OTRO CLIENTE</w:t></w:p></w:tc></w:tr>'
+    + '</w:tbl>';
+  const salida = actualizarTablasOperacionesOoxml(xml, ESTUDIO_PRESTAMO_DOCX, []);
+  const texto = textoPlanoOoxml(salida);
+  assert.ok(!texto.includes('OTRO CLIENTE'));
+  assert.ok(texto.includes('PRÉSTAMO DE AUTOLAND SAS'));
+  assert.strictEqual((texto.match(/PRIME RATE \(DIARIA\)/g) || []).length, 1);
+  assert.strictEqual((texto.match(/SOFR \(Promedio Mensual\)/g) || []).length, 1);
+  assert.strictEqual((texto.match(/Tasa interés Monetaria/g) || []).length, 1);
+});
+
 test('préstamo: la Tabla 19 "Análisis de las tasas de interés ajustadas" se sustituye con las tasas del estudio', () => {
   /* Reportado el 2026-12-04: el .docx generado mostraba la Tabla 19 del cliente de la
      plantilla base (otras fechas, otros porcentajes) porque esta ruta nunca la volcaba —
@@ -4937,6 +4955,30 @@ test('préstamo: la Tabla 19 "Análisis de las tasas de interés ajustadas" se s
   assert.ok(texto.includes('1,560%'), 'Moody\'s de esa fecha');
   assert.ok(texto.includes('2,845%'), 'Riesgo país del estudio, no el 2,541% de otro cliente');
   assert.ok(texto.includes('7,844%'), 'total compuesto de PRIME, verificado contra prestamoTasasCalculo.test.js');
+});
+
+test('préstamo: la Tabla 19 trae las TRES filas del trío cuando la plantilla original repite el título en un renglón-banner (reportado el 2026-12-05)', () => {
+  /* La plantilla real de un cliente trae, además del párrafo "Tabla 19. Análisis de las
+     tasas de interés ajustadas" ANTES de la tabla, un renglón fusionado DENTRO de la tabla
+     que repite ese mismo título (igual que la Tabla 18 ya trae su banner "PRÉSTAMO DE X").
+     Ese renglón hace que `candidatosBloqueTabla` encuentre DOS candidatos para la MISMA
+     tabla física —el del párrafo (ancho) y el de su propia primera fila (anidado, mismo
+     `fin`)—. Sin `bloquesSinSolape`, el bucle sustituía la tabla dos veces con un `fin`
+     que la primera vuelta ya había dejado sin vigencia, y solo sobrevivía la fila PRIME
+     (la primera): TMC y SOFR desaparecían. */
+  const xml = '<w:p><w:t>Tabla 19. Análisis de las tasas de interés ajustadas</w:t></w:p>'
+    + '<w:tbl>'
+    + '<w:tr><w:tc><w:p><w:t>Análisis de las tasas de interés ajustadas</w:t></w:p></w:tc></w:tr>'
+    + '<w:tr><w:tc><w:p><w:t>vieja19</w:t></w:p></w:tc></w:tr>'
+    + '</w:tbl>';
+  const salida = actualizarTablasOperacionesOoxml(xml, ESTUDIO_PRESTAMO_DOCX, []);
+  const texto = textoPlanoOoxml(salida);
+  assert.ok(!texto.includes('vieja19'));
+  assert.strictEqual((texto.match(/PRIME/g) || []).length, 1, 'fila PRIME, una sola vez');
+  assert.strictEqual((texto.match(/TASA MONETARIA COLOM/g) || []).length, 1, 'fila TMC, una sola vez, no debe desaparecer');
+  assert.strictEqual((texto.match(/SOFR/g) || []).length, 1, 'fila SOFR, una sola vez, no debe desaparecer');
+  assert.strictEqual((texto.match(/Fecha original Desembolso/g) || []).length, 1,
+    'una sola tabla final, no dos copias superpuestas');
 });
 
 test('préstamo: la síntesis de cada contrato se inserta en "A. Contratos de Créditos", un párrafo por desembolso', () => {
