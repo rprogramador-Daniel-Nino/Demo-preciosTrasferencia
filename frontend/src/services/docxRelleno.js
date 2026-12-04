@@ -76,6 +76,8 @@ import {
    OOXML, igual que la Fase 3 (`docxRellenoPrestamoColumnas.js`) hizo con sus dos tablas. */
 import {
   filasTablaRangoIntercuartil, conclusionRangoIntercuartilPrestamo,
+  filasTablaAnalisisTasasAjustadas, NOMBRE_TABLA_ANALISIS_TASAS_AJUSTADAS,
+  filasTablaTasasSeleccionadas, NOMBRE_TABLA_TASAS_SELECCIONADAS,
 } from './tablasPrestamoTasas.js';
 /* Fase 3 de los estudios tipo préstamo (Tabla "Transacciones Intercompañías" y "Histórico de
    la deuda..."): archivo nuevo, no toca nada de este. Ver su cabecera para el porqué del orden
@@ -773,7 +775,7 @@ function parrafoConLetraMacro(parrafo, negrita, modo = 'cuerpo') {
 
 /** Los tramos `<w:tbl>…</w:tbl>` del documento, contando el anidamiento. Un párrafo que caiga
  *  dentro de uno es una celda y no se toca: las ocho tablas de III siguen en `PUNTOS_TABLA`. */
-function tramosDeTabla(xml) {
+export function tramosDeTabla(xml) {
   const tramos = [];
   const rx = /<w:tbl(?:\s[^>]*)?>|<\/w:tbl>/g;
   let profundidad = 0;
@@ -799,7 +801,7 @@ function tramosDeTabla(xml) {
    plantilla del cliente; el prefijo de numeración («III. », «A. », «1.4 ») cubre al encabezado
    que llega sin estilo, con el mismo umbral de longitud que usa `localizarHitos` para no
    confundir un título con un párrafo de prosa que lo mencione de pasada. */
-function esEncabezadoOoxml(parrafo, texto) {
+export function esEncabezadoOoxml(parrafo, texto) {
   const estilo = /<w:pStyle\s+w:val="([^"]*)"/.exec(parrafo);
   if (estilo && /^(?:heading|t[íi]tulo|titulo)/i.test(estilo[1])) return true;
   const nivel = /<w:outlineLvl\s+w:val="(\d+)"/.exec(parrafo);
@@ -1900,6 +1902,78 @@ export function localizarBloqueProsa(xml, tituloInicio, titulosFin) {
     if (clavesFin.some((c) => clave.includes(c))) {
       return { inicio, fin: p.index };
     }
+  }
+  return null;
+}
+
+/* El `<w:numPr>` de un párrafo —`numId`/`ilvl` de la lista multinivel que lo numera—, o
+ * `null` si no lleva ninguno. Es la OTRA forma de encabezado «A. / B. / C.» que
+ * `esEncabezadoOoxml` no cubre: cuando la letra no es texto literal sino numeración
+ * automática de Word, el párrafo no trae ningún prefijo que `prefijoDeEncabezado` pueda
+ * leer, y su `pStyle` puede no empezar por «Heading»/«Título» —confirmado abriendo un
+ * informe real (Informe Local_Alciautos_2025.docx, 2026-12-04): su «A. Contratos de
+ * Créditos» usa el estilo «Título2», pero «B. Principales Activos» usa «T2ATitB», y la
+ * letra de las dos sale de la MISMA lista, `numId="14"` a `ilvl="0"`—. Comparar `numId` e
+ * `ilvl` contra los del encabezado de inicio es más preciso que adivinar por el nombre del
+ * estilo: identifica al hermano siguiente DENTRO de esa misma lista, sin importar cómo la
+ * plantilla rotule su estilo de párrafo, y sin confundirlo con un sub-punto anidado de la
+ * propia sección (otro `ilvl`, mismo `numId`). */
+const RX_NUM_PR = /<w:numPr>[\s\S]*?<\/w:numPr>/;
+const RX_NUM_ID = /<w:numId\s+w:val="(\d+)"/;
+const RX_ILVL = /<w:ilvl\s+w:val="(\d+)"/;
+function numPrDeParrafo(parrafo) {
+  const bloque = RX_NUM_PR.exec(parrafo);
+  if (!bloque) return null;
+  const numId = RX_NUM_ID.exec(bloque[0]);
+  if (!numId) return null;
+  const ilvl = RX_ILVL.exec(bloque[0]);
+  return { numId: numId[1], ilvl: ilvl ? Number(ilvl[1]) : 0 };
+}
+
+/**
+ * El tramo de prosa que sigue al encabezado `tituloInicio`, hasta el PRÓXIMO encabezado que
+ * el documento declare ESTRUCTURALMENTE: por `esEncabezadoOoxml` (estilo Heading/Título,
+ * outlineLvl, o prefijo de numeración LITERAL) o por compartir el mismo `numId`/`ilvl` de
+ * lista multinivel que el propio encabezado de inicio (letra numerada por Word, ver
+ * `numPrDeParrafo`) — a diferencia de `localizarBloqueProsa`, que exige una lista cerrada de
+ * títulos de cierre. Hace falta cuando el encabezado que sigue no se puede enumerar de
+ * antemano: cada plantilla de cliente rotula distinto el apartado siguiente a «A. Contratos
+ * de Créditos» («B. Contratos de Servicios», «B. Otras Operaciones», directamente el
+ * capítulo romano que sigue…), y listar cada variante no escala igual que no escala para
+ * `aplicarLetraMacroOoxml` (mismo criterio: la FORMA del encabezado, no su redacción). Los
+ * párrafos dentro de una tabla no cuentan como encabezado ni se tocan (`tramosDeTabla`),
+ * para no cortar una tabla a mitad de celda.
+ *
+ * @returns {{inicio:number, fin:number}|null}  `inicio` es justo DESPUÉS del párrafo del
+ *          propio encabezado; `fin` es el inicio del siguiente encabezado. `null` si no se
+ *          encuentra `tituloInicio`, o si tras él no aparece ningún encabezado posterior —
+ *          sin ese límite no se sabe hasta dónde llega la sección, y reemplazar sin saberlo
+ *          es peor que no tocar nada.
+ */
+export function localizarBloqueProsaTrasEncabezado(xml, tituloInicio) {
+  const texto = String(xml || '');
+  const claveInicio = claveTitulo(tituloInicio);
+  if (!claveInicio) return null;
+  const tablas = tramosDeTabla(texto);
+  const enTabla = (pos) => tablas.some(([a, b]) => pos >= a && pos < b);
+
+  const rxParrafo = /<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g;
+  let p;
+  let inicio = null;
+  let numPrInicio = null;
+  while ((p = rxParrafo.exec(texto)) !== null) {
+    if (enTabla(p.index) || p[0].includes('PAGEREF')) continue;
+    const plano = textoPlanoOoxml(p[0]);
+    if (inicio === null) {
+      if (claveTitulo(plano).includes(claveInicio)) {
+        inicio = p.index + p[0].length;
+        numPrInicio = numPrDeParrafo(p[0]);
+      }
+      continue;
+    }
+    const numPr = numPrInicio && numPrDeParrafo(p[0]);
+    const hermanoDeLista = numPr && numPr.numId === numPrInicio.numId && numPr.ilvl === numPrInicio.ilvl;
+    if (hermanoDeLista || esEncabezadoOoxml(p[0], plano.trim())) return { inicio, fin: p.index };
   }
   return null;
 }
@@ -3189,6 +3263,152 @@ export function actualizarTablasOperacionesOoxml(xml, estudio, avisos) {
         );
       }
       return salida;
+    });
+
+    /* Tabla 18 "Tasas seleccionadas": mismo hueco que la Tabla 19 de abajo —calculada por
+       `filasTablaTasasSeleccionadas` desde hace tiempo, nunca volcada a OOXML en esta
+       ruta—. Su contenido (qué es cada tasa) es "forma" y no cambia de un cliente a otro,
+       así que el hueco pasaba desapercibido; el banner con el nombre del contribuyente SÍ
+       es dato del cliente y se quedaba con el de la plantilla base. */
+    doc.aplicar((xmlActual) => {
+      const bloques = localizarBloquesTabla(xmlActual, NOMBRE_TABLA_TASAS_SELECCIONADAS);
+      if (!bloques.length) {
+        if (Array.isArray(avisos)) avisos.push(NOMBRE_TABLA_TASAS_SELECCIONADAS);
+        return xmlActual;
+      }
+
+      const tabla18 = filasTablaTasasSeleccionadas(estudio);
+      if (!tabla18 || !tabla18.filas.length) {
+        if (Array.isArray(avisos)) avisos.push(NOMBRE_TABLA_TASAS_SELECCIONADAS);
+        return xmlActual;
+      }
+      const filasOoxml = tabla18.filas.map((f) => [f.tasa, f.descripcion, f.conclusion]);
+      const encabezados18 = ['TASA', 'DESCRIPCIÓN', 'CONCLUSIÓN'];
+
+      let salida = xmlActual;
+      for (const bloque of [...bloques].sort((a, b) => b.inicio - a.inicio)) {
+        const nuevo = generarTablaOoxmlConVinculado(
+          tituloDe(bloque, NOMBRE_TABLA_TASAS_SELECCIONADAS),
+          tabla18.banner, encabezados18, filasOoxml,
+        );
+        let fin = bloque.fin;
+        if (/FUENTE/i.test(nuevo)) fin = finDeFuenteSiguienteOoxml(salida, fin);
+        salida = salida.slice(0, bloque.inicio) + nuevo + salida.slice(fin);
+      }
+      return salida;
+    });
+
+    /* Tabla 19 "Análisis de las tasas de interés ajustadas": mismo motivo que la Tabla
+       6/20 de arriba —`filasTablaAnalisisTasasAjustadas` ya estaba calculada y verificada
+       en `tablasPrestamoTasas.test.js`, pero esta ruta nunca la volcaba a OOXML, así que el
+       .docx se quedaba con la tabla del cliente de la plantilla base— reportado el
+       2026-12-04 contra un estudio real cuyas fechas y porcentajes no correspondían a
+       ningún préstamo de este contribuyente. */
+    doc.aplicar((xmlActual) => {
+      const bloques = localizarBloquesTabla(xmlActual, NOMBRE_TABLA_ANALISIS_TASAS_AJUSTADAS);
+      if (!bloques.length) {
+        if (Array.isArray(avisos)) avisos.push(NOMBRE_TABLA_ANALISIS_TASAS_AJUSTADAS);
+        return xmlActual;
+      }
+
+      /* dd/mm/aaaa: `filasTablaAnalisisTasasAjustadas` devuelve la fecha en ISO porque así
+         la usa internamente para buscar en `tasasPrestamo.porFecha` — formatearla ahí
+         cambiaría esa llave. Se formatea solo aquí, al volcar a la celda, mismo criterio
+         que ya aplica `fechaCorta` (`tablasPrestamoTasas.js`) para la Tabla 6/20. */
+      const fechaCortaOoxml = (iso) => {
+        if (!iso) return '—';
+        const [y, m, d] = String(iso).split('-');
+        return y && m && d ? `${d}/${m}/${y}` : '—';
+      };
+
+      const tabla19 = filasTablaAnalisisTasasAjustadas(estudio, estudio.tasasPrestamo);
+      const filasOoxml = (tabla19 ? tabla19.filas : []).map((f) => [
+        fechaCortaOoxml(f.fechaPacto), f.tasa, pctPrestamo(f.porcentajeTasa),
+        pctPrestamo(f.moodys), pctPrestamo(f.riesgoPais), pctPrestamo(f.total),
+      ]);
+      if (!filasOoxml.length || tablaSinDatos({ filas: filasOoxml.map((f) => f.slice(2)) })) {
+        if (Array.isArray(avisos)) avisos.push(NOMBRE_TABLA_ANALISIS_TASAS_AJUSTADAS);
+        return xmlActual;
+      }
+
+      const encabezados19 = [
+        'Fecha original Desembolso', 'TASAS UTILIZADAS', '% TASA',
+        "Moody's Seasoned", 'Country Risk Premium', 'TOTAL',
+      ];
+
+      let salida = xmlActual;
+      /* De atrás hacia adelante: sustituir uno mueve los offsets de los que van después. */
+      for (const bloque of [...bloques].sort((a, b) => b.inicio - a.inicio)) {
+        const nuevo = generarTablaOoxml(
+          tituloDe(bloque, NOMBRE_TABLA_ANALISIS_TASAS_AJUSTADAS),
+          encabezados19, filasOoxml,
+        );
+        let fin = bloque.fin;
+        if (/FUENTE/i.test(nuevo)) fin = finDeFuenteSiguienteOoxml(salida, fin);
+        salida = salida.slice(0, bloque.inicio) + nuevo + salida.slice(fin);
+      }
+      return salida;
+    });
+
+    /* Sección II.A "Contratos de Créditos": la síntesis de cada contrato de mutuo que el
+       usuario carga en el paso 1 (Contribuyente → Ingesta Inteligente de Documentos, OCR),
+       `estudio.sintesisContratos` —un elemento por contrato, con el texto ya redactado por
+       Gemini a partir del PDF/imagen del contrato—. El encabezado que CIERRA el apartado no
+       se busca por nombre —cada plantilla rotula distinto la letra siguiente— sino por
+       estructura (`localizarBloqueProsaTrasEncabezado`).
+
+       NUNCA SE BORRA LO QUE YA HAY: decisión explícita del usuario (2026-12-04), tras abrir
+       tres informes reales con formas radicalmente distintas para este mismo apartado —
+       AUTOLAND (síntesis corta, varios párrafos cronológicos), ALCIAUTOS (prosa + su propia
+       «Tabla 9» embebida, Vinculado/Fecha/Valor/Tasa/Plazo) y SUMA MÓVIL (transcripción casi
+       literal de cada cláusula —TERCERA a NOVENA, viñetas de causales de mora incluidas— de
+       DOS contratos completos, más otra tabla embebida de 8 desembolsos). Reemplazar una
+       transcripción legal real por una síntesis corta de IA sería un RETROCESO de calidad en
+       un documento que se radica ante la DIAN, no una mejora. Por eso esta sección SOLO se
+       rellena cuando está genuinamente vacía o es un marcador de pendiente entre corchetes
+       (`textoYaTieneContenido`); si ya trae cualquier texto real —sea cual sea su estilo—
+       se deja intacta y solo se avisa, igual que cuando no hay `sintesisContratos` para
+       ofrecer. Las tablas que el tramo ya traiga tampoco se tocan nunca: no se sabe qué cifra
+       depende de ellas en el resto del documento. */
+    doc.aplicar((xmlActual) => {
+      const bloque = localizarBloqueProsaTrasEncabezado(xmlActual, 'Contratos de Créditos');
+      if (!bloque) {
+        if (Array.isArray(avisos)) avisos.push('Contratos de Créditos');
+        return xmlActual;
+      }
+      /* La prosa SIN las tablas que el tramo ya traiga: lo único que esta función podría
+         llegar a sustituir. Juzgar "¿ya tiene contenido?" sobre el tramo COMPLETO metería la
+         cifra de una tabla real (ALCIAUTOS/SUMA MÓVIL) en la decisión de si la PROSA está
+         vacía, dos preguntas distintas — la tabla nunca se toca, así que no debe decidir si
+         se tocan los párrafos. */
+      const tablasEnTramo = tramosDeTabla(xmlActual)
+        .filter(([a, b]) => a >= bloque.inicio && b <= bloque.fin);
+      let prosaSinTablas = '';
+      let cursor = bloque.inicio;
+      for (const [a, b] of tablasEnTramo) {
+        prosaSinTablas += xmlActual.slice(cursor, a);
+        cursor = b;
+      }
+      prosaSinTablas += xmlActual.slice(cursor, bloque.fin);
+      const textoExistente = textoPlanoOoxml(prosaSinTablas).trim();
+      const textoYaTieneContenido = textoExistente.length > 0
+        && !/^\[[\s\S]*\]$/.test(textoExistente);
+      if (textoYaTieneContenido) {
+        if (Array.isArray(avisos)) avisos.push('Contratos de Créditos');
+        return xmlActual;
+      }
+      const sintesis = Array.isArray(estudio.sintesisContratos) ? estudio.sintesisContratos : [];
+      const parrafos = sintesis.flatMap((c) => {
+        const texto = c && c.texto ? String(c.texto).trim() : '';
+        return texto ? texto.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean) : [];
+      });
+      if (!parrafos.length) {
+        if (Array.isArray(avisos)) avisos.push('Contratos de Créditos');
+        return xmlActual;
+      }
+      const tablasConservadas = tablasEnTramo.map(([a, b]) => xmlActual.slice(a, b)).join('');
+      const nuevo = parrafos.map((p) => generarParrafoOoxml(p)).join('') + tablasConservadas;
+      return xmlActual.slice(0, bloque.inicio) + nuevo + xmlActual.slice(bloque.fin);
     });
   } else {
   doc.aplicar((xmlActual) => {

@@ -77,6 +77,10 @@
         "function": "extraerEeff"
       },
       {
+        "source": "/api/extraer-contrato",
+        "function": "extraerContrato"
+      },
+      {
         "source": "/api/gemini",
         "function": "gemini"
       },

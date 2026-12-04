@@ -13,7 +13,7 @@ import {
   textoPlanoOoxml, claveTitulo, numeroDeTabla, localizarBloqueTabla,
   localizarBloquesTabla, reescribirFilasOoxml,
   insertarAnexoA, insertarAnexoC, insertarImagenesAnexoB, actualizarProsaTrasTabla, actualizarAnioConclusionRango,
-  localizarBloqueProsa, parrafosOoxmlDesdeHtml, actualizarApartadosMacroOoxml,
+  localizarBloqueProsa, localizarBloqueProsaTrasEncabezado, parrafosOoxmlDesdeHtml, actualizarApartadosMacroOoxml,
   localizarHitos, reemplazarPorHitos, resolverAnclasDeHuecos, actualizarApartadoSectorialOoxml,
   reescribirTextoParrafoOoxml, prefijoDeEncabezado,
   aplicarLetraMacroOoxml,
@@ -2024,6 +2024,50 @@ test('localizarBloqueProsa ignora la entrada de la Tabla de Contenido y encuentr
   const dentro = xml.slice(bloque.inicio, bloque.fin);
   assert.doesNotMatch(dentro, /economía colombiana/);
   assert.match(dentro, /La prosa real que hay que reemplazar/);
+});
+
+/* ══════ localizarBloqueProsaTrasEncabezado ══════ */
+
+test('localizarBloqueProsaTrasEncabezado delimita hasta el siguiente encabezado SIN conocer su rótulo', () => {
+  const xml = [
+    parrafoXml('Preámbulo'),
+    parrafoXml('A.    Contratos de Créditos'),
+    parrafoXml('Síntesis del contrato uno.'),
+    parrafoXml('Síntesis del contrato dos.'),
+    parrafoXml('B.    Contratos de Servicios'), // rótulo que el motor NO conoce de antemano
+    parrafoXml('Cierre'),
+  ].join('');
+
+  const bloque = localizarBloqueProsaTrasEncabezado(xml, 'Contratos de Créditos');
+  assert.ok(bloque);
+  const dentro = xml.slice(bloque.inicio, bloque.fin);
+  assert.doesNotMatch(dentro, /A\.\s+Contratos de Créditos/);
+  assert.match(dentro, /Síntesis del contrato uno/);
+  assert.match(dentro, /Síntesis del contrato dos/);
+  assert.doesNotMatch(dentro, /Contratos de Servicios/);
+});
+
+test('localizarBloqueProsaTrasEncabezado no cuenta un párrafo dentro de una tabla como encabezado', () => {
+  const xml = parrafoXml('A.    Contratos de Créditos')
+    + parrafoXml('Síntesis del contrato.')
+    + '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>C. Celda que parece encabezado</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+    + parrafoXml('B.    Siguiente apartado real');
+
+  const bloque = localizarBloqueProsaTrasEncabezado(xml, 'Contratos de Créditos');
+  assert.ok(bloque);
+  const dentro = xml.slice(bloque.inicio, bloque.fin);
+  assert.match(dentro, /Síntesis del contrato/);
+  assert.match(dentro, /Celda que parece encabezado/, 'la tabla completa queda dentro del bloque, no la corta');
+  assert.doesNotMatch(dentro, /Siguiente apartado real/);
+});
+
+test('localizarBloqueProsaTrasEncabezado devuelve null si no encuentra el encabezado de inicio', () => {
+  assert.equal(localizarBloqueProsaTrasEncabezado(parrafoXml('Otra cosa'), 'Contratos de Créditos'), null);
+});
+
+test('localizarBloqueProsaTrasEncabezado devuelve null si tras el inicio no aparece ningún encabezado posterior', () => {
+  const xml = parrafoXml('A.    Contratos de Créditos') + parrafoXml('Prosa que nunca termina en otro encabezado');
+  assert.equal(localizarBloqueProsaTrasEncabezado(xml, 'Contratos de Créditos'), null);
 });
 
 test('parrafosOoxmlDesdeHtml convierte cada <p> en un párrafo y <strong> en negrita', () => {
@@ -4859,6 +4903,137 @@ test('préstamo: el Rango Intercuartil se sustituye por la tabla de 7 columnas, 
   assert.ok(texto.includes('5,410%'), 'P25 del método PC, coincide con prestamoTasasCalculo.test.js');
   assert.ok(texto.includes('7,061%'), 'P75 del método PC, verificado contra el informe real');
   assert.ok(!texto.includes('vieja'));
+});
+
+test('préstamo: la Tabla 18 "Tasas seleccionadas" se sustituye con el trío real y el nombre del contribuyente', () => {
+  /* Mismo hueco que la Tabla 19: `filasTablaTasasSeleccionadas` ya existía pero
+     `actualizarTablasOperacionesOoxml` nunca la usaba, así que el banner con el nombre del
+     contribuyente se quedaba con el de la plantilla base. */
+  const xml = '<w:p><w:t>Tabla 18. Tasas seleccionadas</w:t></w:p>'
+    + '<w:tbl><w:tr><w:tc><w:p><w:t>PRÉSTAMO DE OTRO CLIENTE</w:t></w:p></w:tc></w:tr></w:tbl>';
+  const salida = actualizarTablasOperacionesOoxml(xml, ESTUDIO_PRESTAMO_DOCX, []);
+  const texto = textoPlanoOoxml(salida);
+  assert.ok(!texto.includes('OTRO CLIENTE'));
+  assert.ok(texto.includes('PRÉSTAMO DE AUTOLAND SAS'));
+  assert.ok(texto.includes('PRIME RATE (DIARIA)'));
+  assert.ok(texto.includes('SOFR (Promedio Mensual)'));
+  assert.ok(texto.includes('Aceptado'));
+});
+
+test('préstamo: la Tabla 19 "Análisis de las tasas de interés ajustadas" se sustituye con las tasas del estudio', () => {
+  /* Reportado el 2026-12-04: el .docx generado mostraba la Tabla 19 del cliente de la
+     plantilla base (otras fechas, otros porcentajes) porque esta ruta nunca la volcaba —
+     `filasTablaAnalisisTasasAjustadas` ya estaba calculada y verificada en
+     `tablasPrestamoTasas.test.js`, pero `actualizarTablasOperacionesOoxml` no la usaba. */
+  const xml = '<w:p><w:t>Tabla 19. Análisis de las tasas de interés ajustadas</w:t></w:p>'
+    + '<w:tbl><w:tr><w:tc><w:p><w:t>vieja19</w:t></w:p></w:tc></w:tr></w:tbl>';
+  const salida = actualizarTablasOperacionesOoxml(xml, ESTUDIO_PRESTAMO_DOCX, []);
+  const texto = textoPlanoOoxml(salida);
+  assert.ok(!texto.includes('vieja19'));
+  assert.ok(texto.includes('Fecha original Desembolso') && texto.includes('TASAS UTILIZADAS'));
+  assert.ok(texto.includes('27/10/2020'));
+  assert.ok(texto.includes('PRIME') && texto.includes('SOFR') && texto.includes('TASA MONETARIA COLOM'));
+  assert.ok(texto.includes('3,250%') && texto.includes('1,750%') && texto.includes('0,090%'));
+  assert.ok(texto.includes('1,560%'), 'Moody\'s de esa fecha');
+  assert.ok(texto.includes('2,845%'), 'Riesgo país del estudio, no el 2,541% de otro cliente');
+  assert.ok(texto.includes('7,844%'), 'total compuesto de PRIME, verificado contra prestamoTasasCalculo.test.js');
+});
+
+test('préstamo: la síntesis de cada contrato se inserta en "A. Contratos de Créditos", un párrafo por desembolso', () => {
+  /* `estudio.sintesisContratos` lo llena la Ingesta Inteligente de Documentos (OCR) del paso
+     1 (Contribuyente): un elemento por contrato de mutuo cargado, con el texto ya redactado
+     por Gemini. El encabezado que sigue («B.    Principales Activos», con «1.    Total,
+     Activos» pegado detrás) es el real del informe de referencia AUTOLAND 2025 — uno que el
+     motor no conoce de antemano, se delimita por estructura, no por nombre. Un mismo
+     contrato cubre varios desembolsos (2020 y dos de 2022, verificados contra ese informe):
+     cada uno es su propio párrafo, separados por línea en blanco en el campo `texto`. */
+  const xml = '<w:p><w:t>A.    Contratos de Créditos</w:t></w:p>'
+    + '<w:p><w:t>[Síntesis del contrato del cliente anterior, otro vinculado, otro monto.]</w:t></w:p>'
+    + '<w:p><w:t>B.    Principales Activos</w:t></w:p>'
+    + '<w:p><w:t>1.    Total, Activos</w:t></w:p>'
+    + '<w:p><w:t>A continuación, se pueden encontrar los activos...</w:t></w:p>';
+  const sintesisAutoland = 'El 28 de diciembre 2020, AUTOLAND S.A.S., adquirió un préstamo con su '
+    + 'accionista INVERSIONES SAN JERONIMO LTDA, el cual le permitió a la compañía cancelar '
+    + 'todas sus obligaciones financieras. Dicho préstamo tiene un plazo de 3 años a una tasa '
+    + 'de 4,54% con amortización anual de intereses y capital al vencimiento.\n\n'
+    + 'Para el año 2022, la compañía adquirió nuevamente 2 préstamos en los meses de Julio y '
+    + 'octubre con una tasa pactada en el pagaré de 6% Efectivo anual.\n\n'
+    + 'El no pago oportuno del mutuo, en la forma, condición y plazo señalados, hará exigible '
+    + 'de inmediato el total de la obligación, en capital, la que se considera un plazo vencido.';
+  const estudio = {
+    ...ESTUDIO_PRESTAMO_DOCX,
+    sintesisContratos: [{ vinculado: 'Inversiones San Jeronimo SpA', texto: sintesisAutoland }],
+  };
+  const salida = actualizarTablasOperacionesOoxml(xml, estudio, []);
+  const texto = textoPlanoOoxml(salida);
+  assert.ok(!texto.includes('cliente anterior'));
+  assert.ok(texto.includes('El 28 de diciembre 2020, AUTOLAND S.A.S.'));
+  assert.ok(texto.includes('Para el año 2022, la compañía adquirió nuevamente'));
+  assert.ok(texto.includes('hará exigible de inmediato el total de la obligación'));
+  assert.ok(texto.includes('1.    Total, Activos'), 'el sub-encabezado de B no se toca');
+  assert.ok(texto.includes('A continuación, se pueden encontrar los activos'));
+});
+
+test('préstamo: una tabla embebida dentro de "Contratos de Créditos" sobrevive a la sustitución (caso real ALCIAUTOS 2025)', () => {
+  /* Verificado abriendo Informe Local_Alciautos_2025.docx: el apartado A trae, además de la
+     prosa, su propia «Tabla 9» (Vinculado/Fecha/Valor/Tasa/Plazo) embebida en el MISMO tramo
+     que delimita `localizarBloqueProsaTrasEncabezado` — sustituir el tramo entero la habría
+     borrado. Esta prueba reproduce esa forma con una tabla sintética de 2 columnas. */
+  const xml = '<w:p><w:t>A.    Contratos de Créditos</w:t></w:p>'
+    + '<w:p><w:t>[Prosa del cliente anterior que se debe sustituir.]</w:t></w:p>'
+    + '<w:tbl><w:tr><w:tc><w:p><w:t>Tabla 9. Fecha, Monto, Tasa, Plazo</w:t></w:p></w:tc>'
+    + '<w:tc><w:p><w:t>FAVINA HOLDINGS INC</w:t></w:p></w:tc></w:tr></w:tbl>'
+    + '<w:p><w:t>B.    Principales Activos</w:t></w:p>';
+  const estudio = {
+    ...ESTUDIO_PRESTAMO_DOCX,
+    sintesisContratos: [{ vinculado: 'FAVINA HOLDINGS INC', texto: 'Síntesis real del contrato con FAVINA.' }],
+  };
+  const salida = actualizarTablasOperacionesOoxml(xml, estudio, []);
+  const texto = textoPlanoOoxml(salida);
+  assert.ok(!texto.includes('cliente anterior'), 'la prosa vieja sí se sustituye');
+  assert.ok(texto.includes('Síntesis real del contrato con FAVINA.'));
+  assert.ok(texto.includes('Tabla 9. Fecha, Monto, Tasa, Plazo'), 'la tabla embebida sobrevive');
+  assert.ok(texto.includes('FAVINA HOLDINGS INC'), 'contenido de la tabla intacto');
+  assert.ok(salida.includes('<w:tbl>'), 'el elemento de tabla OOXML sigue presente, no solo su texto');
+});
+
+test('préstamo: "Contratos de Créditos" con contenido real (no un marcador) NUNCA se sustituye, aunque haya `sintesisContratos` (caso real SUMA MÓVIL 2025)', () => {
+  /* Verificado abriendo Informe Local_Suma movil 2025.docx: el apartado A transcribe casi
+     literalmente cada cláusula (TERCERA a NOVENA, viñetas de causales de mora incluidas) de
+     DOS contratos completos, más su propia tabla de desembolsos. Decisión explícita del
+     usuario (2026-12-04): reemplazar esa transcripción real por una síntesis corta de IA
+     sería un retroceso de calidad en un documento que se radica ante la DIAN. Por eso, a
+     diferencia del marcador entre corchetes de las pruebas anteriores, un texto real —sea
+     cual sea su extensión o estilo— deja la sección intacta SIEMPRE, incluso con
+     `sintesisContratos` cargada. */
+  const xml = '<w:p><w:t>A.    Contratos de Créditos</w:t></w:p>'
+    + '<w:p><w:t>TERCERA. - DEVOLUCIÓN DEL CAPITAL E INTERÉS. El DEUDOR se obliga frente a '
+    + 'El ACREEDOR a la devolución del capital señalado en la cláusula anterior.</w:t></w:p>'
+    + '<w:tbl><w:tr><w:tc><w:p><w:t>Tabla 10. Transacciones Intercompañías</w:t></w:p></w:tc>'
+    + '<w:tc><w:p><w:t>GRUPO INGENIUM TECNOLOGIA S.L.</w:t></w:p></w:tc></w:tr></w:tbl>'
+    + '<w:p><w:t>B.    Principales Activos</w:t></w:p>';
+  const estudio = {
+    ...ESTUDIO_PRESTAMO_DOCX,
+    sintesisContratos: [{ vinculado: 'GRUPO INGENIUM TECNOLOGIA S.L.', texto: 'Síntesis corta que NO debe entrar.' }],
+  };
+  const avisos = [];
+  const salida = actualizarTablasOperacionesOoxml(xml, estudio, avisos);
+  const texto = textoPlanoOoxml(salida);
+  assert.ok(texto.includes('TERCERA. - DEVOLUCIÓN DEL CAPITAL E INTERÉS'), 'la transcripción real no se toca');
+  assert.ok(texto.includes('Tabla 10. Transacciones Intercompañías'), 'la tabla real tampoco se toca');
+  assert.ok(!texto.includes('Síntesis corta que NO debe entrar'), 'la síntesis de IA no se inserta sobre contenido real');
+  assert.ok(avisos.includes('Contratos de Créditos'));
+});
+
+test('préstamo: sin `sintesisContratos` deja "Contratos de Créditos" vacía como está y avisa', () => {
+  const xml = '<w:p><w:t>A.    Contratos de Créditos</w:t></w:p>'
+    + '<w:p><w:t>[Pendiente: incluir síntesis de los contratos de crédito.]</w:t></w:p>'
+    + '<w:p><w:t>B.    Principales Activos</w:t></w:p>';
+  const avisos = [];
+  const salida = actualizarTablasOperacionesOoxml(xml, ESTUDIO_PRESTAMO_DOCX, avisos);
+  const texto = textoPlanoOoxml(salida);
+  assert.ok(texto.includes('[Pendiente: incluir síntesis de los contratos de crédito.]'), 'sin datos del contrato no se inventa ni se borra nada');
+  assert.ok(avisos.includes('Contratos de Créditos'));
 });
 
 test('préstamo: la Conclusión se redacta con la posición frente al rango cuando es favorable', () => {

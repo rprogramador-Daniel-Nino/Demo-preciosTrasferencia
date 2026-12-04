@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Upload, FileText, CheckCircle, AlertTriangle, Loader2, Users, FileCheck } from 'lucide-react';
+import { Upload, FileText, CheckCircle, AlertTriangle, Loader2, Users, FileCheck, Trash2 } from 'lucide-react';
 import axios from 'axios';
 import { parseAccionistasWithGeminiOCR } from '../services/accionistasParser';
 import { mensajeAccionistas, mensajeDocumentoIdentidad } from '../services/mensajesIngesta';
@@ -15,8 +15,10 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
   const [loadingRut, setLoadingRut] = useState(false);
   const [loadingCamara, setLoadingCamara] = useState(false);
   const [loadingAccionistas, setLoadingAccionistas] = useState(false);
+  const [loadingContrato, setLoadingContrato] = useState(false);
   const [extractionMsg, setExtractionMsg] = useState('');
   const [accionistasMsg, setAccionistasMsg] = useState('');
+  const [contratoMsg, setContratoMsg] = useState('');
 
   /* El certificado cargado en este estudio tiene prioridad; sin él, se hereda la
      composición accionaria del informe del año anterior o de la plantilla del cliente (ver resolverComposicionAccionaria). */
@@ -117,6 +119,62 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
     } finally {
       setLoadingAccionistas(false);
     }
+  };
+
+  /* Base64 del archivo, en promesa — mismo FileReader que ya usa `processFile` arriba, pero
+     aquí se necesita esperar el resultado antes de llamar al endpoint, no encadenarlo en
+     `onload`: esta carga se agrega a una lista (`sintesisContratos`) en vez de pisar un único
+     campo, y eso se hace mejor con await que anidando otro nivel de callback. */
+  const leerArchivoBase64 = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error || new Error('FileReader'));
+    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.readAsDataURL(file);
+  });
+
+  // Carga de Contrato de Crédito/Mutuo con Gemini Vision — uno por contrato, se van
+  // acumulando en `study.sintesisContratos` (Fase de síntesis de contratos, 2026-12-04).
+  const handleContratoUpload = async (file) => {
+    if (!file) return;
+    setLoadingContrato(true);
+    setContratoMsg('🤖 Leyendo contrato de crédito con Gemini Vision OCR…');
+    try {
+      const base64Data = await leerArchivoBase64(file);
+      const response = await axios.post('/api/extraer-contrato', {
+        archivo_base64: base64Data,
+        tipo: file.type,
+      });
+      const data = response.data || {};
+      registrarUsoIA('Carga de Contrato de Crédito', data._uso);
+      if (!data.sintesis) {
+        setContratoMsg('⚠ No se encontró una síntesis en este contrato. Revíselo o cárguelo de nuevo.');
+        return;
+      }
+      const actuales = Array.isArray(study.sintesisContratos) ? study.sintesisContratos : [];
+      const nuevaEntrada = {
+        archivo: file.name,
+        vinculado: data.vinculado || null,
+        fecha_suscripcion: data.fecha_suscripcion || null,
+        monto: data.monto ?? null,
+        moneda: data.moneda || null,
+        tasa_pactada: data.tasa_pactada || null,
+        plazo: data.plazo || null,
+        objeto: data.objeto || null,
+        texto: data.sintesis,
+      };
+      updateStudy({ sintesisContratos: [...actuales, nuevaEntrada] });
+      setContratoMsg(`✅ Contrato "${file.name}" leído y agregado (${actuales.length + 1} en total).`);
+    } catch (err) {
+      console.error('Error al extraer el contrato:', err);
+      setContratoMsg('⚠ No se pudo leer el contrato automáticamente. Intente de nuevo.');
+    } finally {
+      setLoadingContrato(false);
+    }
+  };
+
+  const quitarContrato = (indice) => {
+    const actuales = Array.isArray(study.sintesisContratos) ? study.sintesisContratos : [];
+    updateStudy({ sintesisContratos: actuales.filter((_, i) => i !== indice) });
   };
 
   return (
@@ -450,6 +508,75 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
               </div>
             )}
           </div>
+
+          {/* Carga de Contratos de Crédito/Mutuo — solo estudios de préstamo, Sección II.A
+              "Contratos de Créditos" del informe (docxRelleno.js). Uno por contrato: cada
+              carga se agrega a la lista, no la reemplaza. */}
+          {study.tipo_estudio === 'prestamo' && (
+            <div className="space-y-2 pt-2 border-b border-zinc-100 dark:border-zinc-800 pb-4">
+              <span className="text-xs font-bold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
+                <FileText className="w-4 h-4 text-[#0FA3A1]" />
+                Contrato de Crédito / Mutuo (PDF/Imagen)
+              </span>
+              <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30">
+                <input
+                  type="file"
+                  accept="application/pdf,image/*"
+                  disabled={loadingContrato}
+                  onChange={(e) => {
+                    if (e.target.files[0]) {
+                      handleContratoUpload(e.target.files[0]);
+                      e.target.value = '';
+                    }
+                  }}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                />
+                {loadingContrato ? (
+                  <div className="flex flex-col items-center gap-2 py-2">
+                    <Loader2 className="w-6 h-6 text-[#0FA3A1] animate-spin" />
+                    <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">Leyendo contrato...</span>
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center gap-1 py-1">
+                    <Upload className="w-6 h-6 text-zinc-400 mb-1" />
+                    <span className="text-xs text-zinc-700 dark:text-zinc-300 font-semibold">Cargar un Contrato de Crédito</span>
+                    <span className="text-[11px] text-zinc-400">Uno por archivo — repita para cada contrato</span>
+                  </div>
+                )}
+              </div>
+              {contratoMsg && (
+                <div className={`text-[11px] font-medium p-2 rounded-lg flex items-start gap-1.5 leading-relaxed ${contratoMsg.includes('⚠')
+                  ? 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50'
+                  : 'text-[#0FA3A1] bg-[#0FA3A1]/10'
+                  }`}>
+                  {contratoMsg.includes('⚠')
+                    ? <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />
+                    : <FileCheck className="w-3.5 h-3.5 mt-px shrink-0" />}
+                  <span>{contratoMsg}</span>
+                </div>
+              )}
+              {Array.isArray(study.sintesisContratos) && study.sintesisContratos.length > 0 && (
+                <ul className="space-y-1.5">
+                  {study.sintesisContratos.map((c, i) => (
+                    <li key={i} className="flex items-start justify-between gap-2 text-[11px] bg-zinc-50 dark:bg-zinc-900/40 border border-zinc-200 dark:border-zinc-800 rounded-lg p-2">
+                      <span className="text-zinc-600 dark:text-zinc-300">
+                        <strong className="text-zinc-800 dark:text-zinc-100">{c.vinculado || c.archivo}</strong>
+                        {c.fecha_suscripcion ? ` — ${c.fecha_suscripcion}` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => quitarContrato(i)}
+                        className="text-zinc-400 hover:text-rose-600 shrink-0"
+                        title="Quitar este contrato"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           {/* Mensajes de Estado del Procesamiento */}
           {extractionMsg && (

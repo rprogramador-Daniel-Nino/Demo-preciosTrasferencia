@@ -23,16 +23,17 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const GEMINI_MODEL_DEFAULT = 'gemini-3.5-flash';
 
 /* Filtro común de las rutas que hablan con una API de pago (Anthropic/Gemini):
-   /api/claude, /api/gemini, /api/extraer-rut, /api/extraer-camara y /api/extraer-eeff.
-   Ninguna comprobaba sesión, solo el método HTTP. Ver functions/verificarSesion.js,
-   functions/origenesPermitidos.js y functions/limitadorTasa.js para el porqué de cada
-   capa. Mismo filtro que functions/index.js. Un limitador por ruta: que una se llene no
-   debe tapar a las demás. */
+   /api/claude, /api/gemini, /api/extraer-rut, /api/extraer-camara, /api/extraer-eeff y
+   /api/extraer-contrato. Ninguna comprobaba sesión, solo el método HTTP. Ver
+   functions/verificarSesion.js, functions/origenesPermitidos.js y functions/limitadorTasa.js
+   para el porqué de cada capa. Mismo filtro que functions/index.js. Un limitador por ruta:
+   que una se llene no debe tapar a las demás. */
 const limitadorClaude = crearLimitadorPorIp({ maxPorMinuto: 20 });
 const limitadorGemini = crearLimitadorPorIp({ maxPorMinuto: 20 });
 const limitadorExtraerRut = crearLimitadorPorIp({ maxPorMinuto: 20 });
 const limitadorExtraerCamara = crearLimitadorPorIp({ maxPorMinuto: 20 });
 const limitadorExtraerEeff = crearLimitadorPorIp({ maxPorMinuto: 20 });
+const limitadorExtraerContrato = crearLimitadorPorIp({ maxPorMinuto: 20 });
 async function bloqueadoAcceso(req, res, limitador) {
   if (!(await peticionAutenticada(req))) {
     res.status(401).json({ error: 'Se requiere iniciar sesión.' });
@@ -466,6 +467,91 @@ const handlerExtraerEeff = async (req, res) => {
 
 app.post('/api/extraer-eeff', handlerExtraerEeff);
 app.post('/extraer-eeff', handlerExtraerEeff);
+
+/* Síntesis de contratos de crédito/mutuo entre vinculados, vía Gemini Vision, mismo patrón
+   que RUT/Cámara/EEFF. Se carga en el paso 1 (Contribuyente → Ingesta Inteligente de
+   Documentos), uno por contrato: cada respuesta se agrega a `estudio.sintesisContratos`
+   (un elemento por contrato) y de ahí la toma `actualizarTablasOperacionesOoxml`
+   (docxRelleno.js) para "II.A Contratos de Créditos" — nunca se inventa una síntesis que no
+   salga de un contrato real. */
+const handlerExtraerContrato = async (req, res) => {
+  if (await bloqueadoAcceso(req, res, limitadorExtraerContrato)) return;
+  if (!GEMINI_API_KEY) {
+    return res.status(500).json({ error: 'Servidor sin GEMINI_API_KEY configurada.' });
+  }
+  try {
+    const { archivo_base64, tipo } = req.body;
+    if (!archivo_base64) {
+      return res.status(400).json({ error: 'Falta archivo_base64.' });
+    }
+    const mimeType = (tipo || '').includes('pdf')
+      ? 'application/pdf'
+      : ((tipo || '').includes('png') ? 'image/png' : 'image/jpeg');
+
+    const promptText = "Lee este contrato de crédito/mutuo entre vinculados económicos — puede cubrir UN SOLO desembolso o VARIOS en fechas distintas bajo el mismo pagaré/contrato marco — y devuelve un objeto JSON estricto con las siguientes llaves:\n"
+      + "- vinculado: string con el nombre de la contraparte del contribuyente en el contrato (el otro vinculado), null si no se identifica\n"
+      + "- fecha_suscripcion: string con la fecha de suscripción del contrato tal como aparece (ej: '27 de octubre de 2020'), null si no figura\n"
+      + "- monto: number con el monto principal del crédito (el del desembolso más reciente si hay varios), sin símbolos ni separadores de miles, null si no figura\n"
+      + "- moneda: string con la moneda del crédito (ej: 'USD', 'COP'), null si no figura\n"
+      + "- tasa_pactada: string con la tasa de interés pactada tal como aparece en el contrato (ej: '4,540% E.A.', 'SOFR + 2 puntos'), null si no figura\n"
+      + "- plazo: string con el plazo o vigencia del crédito tal como aparece, null si no figura\n"
+      + "- objeto: string con el objeto o destinación de los recursos del crédito, null si no figura\n"
+      + "- sintesis: string con la síntesis del contrato en español formal y tercera persona, lista para insertarse TAL CUAL en el Informe Local de Precios de Transferencia (apartado \"Contratos de Créditos\"), sin encabezados ni viñetas. Si el contrato cubre VARIOS desembolsos o modificaciones en fechas distintas, redacta UN PÁRRAFO POR CADA UNO, en orden cronológico, separados entre sí por una línea en blanco; si el contrato prevé consecuencias por mora o aceleración del plazo, ciérralo con un párrafo aparte que las describa. Sigue EXACTAMENTE este estilo y nivel de detalle (es un ejemplo de FORMA de un contrato de OTRO cliente — no copies sus cifras, sus partes ni sus fechas, redacta solo con los datos REALES de ESTE contrato):\n\n"
+      + "El 28 de diciembre 2020, AUTOLAND S.A.S., adquirió un préstamo con su accionista INVERSIONES SAN JERONIMO LTDA, el cual le permitió a la compañía cancelar todas sus obligaciones financieras. Dicho préstamo tiene un plazo de 3 años a una tasa de 4,54% con amortización anual de intereses y capital al vencimiento.\n\n"
+      + "Según pagaré el monto del préstamo principal es de USD 2.370.840.142 (Tres Millones de dólares de los estados unidos), la deuda será pagadera a la vista, debiendo ser restituida por el mutuario (AUTOLAND S.A.S.), dentro de los tres días hábiles siguientes desde su pago le sea solicitado por escrito por parte del Mutuante (INVERSIONES SAN JERONIMO LTDA).\n\n"
+      + "El no pago oportuno del mutuo, en la forma, condición y plazo señalados, hará exigible de inmediato el total de la obligación, en capital, la que se considera un plazo vencido.\n\n"
+      + "- confianza: número de 0 a 100\n\n"
+      + "NO inventes ni estimes ningún dato que no esté en el documento: usa null.\n"
+      + "Responde ÚNICAMENTE con el objeto JSON válido sin marcas markdown.";
+
+    const upstream = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL_DEFAULT}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': GEMINI_API_KEY,
+        },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { inline_data: { mime_type: mimeType, data: archivo_base64 } },
+              { text: promptText }
+            ]
+          }]
+        }),
+      }
+    );
+
+    const data = await upstream.json();
+    const cand = data && data.candidates && data.candidates[0];
+    const texto = cand && cand.content && cand.content.parts
+      ? cand.content.parts.map(p => p.text || '').join('')
+      : '';
+    if (upstream.ok && texto) {
+      const cleanJsonStr = texto.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      const parsed = JSON.parse(cleanJsonStr);
+      return res.json({
+        ...parsed,
+        _uso: {
+          modelo: GEMINI_MODEL_DEFAULT,
+          proveedor: 'gemini',
+          usage: {
+            input_tokens: (data.usageMetadata && data.usageMetadata.promptTokenCount) || 0,
+            output_tokens: (data.usageMetadata && data.usageMetadata.candidatesTokenCount) || 0,
+          },
+        },
+      });
+    }
+    res.status(upstream.status).json({ error: 'No se pudo extraer el contrato', raw: data });
+  } catch (err) {
+    console.error('Error extrayendo contrato:', err);
+    res.status(502).json({ error: 'Error procesando contrato con Gemini API', detail: err.message });
+  }
+};
+
+app.post('/api/extraer-contrato', handlerExtraerContrato);
+app.post('/extraer-contrato', handlerExtraerContrato);
 
 // Estado del servidor local, para el panel de diagnóstico ("Probar conector").
 // Nunca devuelve la clave real, solo si está configurada.

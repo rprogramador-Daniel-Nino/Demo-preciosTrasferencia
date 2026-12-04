@@ -9,6 +9,12 @@ const { defineSecret } = require('firebase-functions/params');
 const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY');
 const GEMINI_API_KEY = defineSecret('GEMINI_API_KEY');
 const GEMINI_MODEL_DEFAULT = 'gemini-3.5-flash';
+
+/* Para la alerta por correo si falla PRIME/TMC/SOFR/Moody's (ver más abajo, junto a esos
+   cuatro `onSchedule`): Gmail por SMTP con una Contraseña de aplicación de una cuenta
+   existente del dominio, no un servicio transaccional de terceros. */
+const GMAIL_USER = defineSecret('GMAIL_USER');
+const GMAIL_APP_PASSWORD = defineSecret('GMAIL_APP_PASSWORD');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const {
   debeCaerAGemini, aPeticionGemini, aRespuestaAnthropic, PROVEEDOR_GEMINI, CABECERA_PROVEEDOR,
@@ -29,6 +35,7 @@ const limitadorGemini = crearLimitadorPorIp({ maxPorMinuto: 20 });
 const limitadorExtraerRut = crearLimitadorPorIp({ maxPorMinuto: 20 });
 const limitadorExtraerCamara = crearLimitadorPorIp({ maxPorMinuto: 20 });
 const limitadorExtraerEeff = crearLimitadorPorIp({ maxPorMinuto: 20 });
+const limitadorExtraerContrato = crearLimitadorPorIp({ maxPorMinuto: 20 });
 const limitadorAnalisisSector = crearLimitadorPorIp({ maxPorMinuto: 20 });
 async function bloqueadoAcceso(req, res, limitador) {
   if (!(await peticionAutenticada(req))) {
@@ -481,6 +488,101 @@ exports.extraerEeff = onRequest(
   }
 );
 
+/* Síntesis de contratos de crédito/mutuo entre vinculados, vía Gemini Vision, mismo patrón
+   que RUT/Cámara/EEFF. Se carga en el paso 1 (Contribuyente → Ingesta Inteligente de
+   Documentos), uno por contrato: cada respuesta se agrega a `estudio.sintesisContratos`
+   (un elemento por contrato) y de ahí la toma `actualizarTablasOperacionesOoxml`
+   (docxRelleno.js) para "II.A Contratos de Créditos" — nunca se inventa una síntesis que no
+   salga de un contrato real. */
+exports.extraerContrato = onRequest(
+  { secrets: [GEMINI_API_KEY], region: 'us-central1', cors: true, timeoutSeconds: 180 },
+  async (req, res) => {
+    if (req.method !== 'POST') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+    if (await bloqueadoAcceso(req, res, limitadorExtraerContrato)) return;
+    try {
+      const apiKey = GEMINI_API_KEY.value();
+      if (!apiKey) {
+        res.status(500).json({ error: 'GEMINI_API_KEY no está configurada en Secret Manager.' });
+        return;
+      }
+
+      const { archivo_base64, tipo } = req.body || {};
+      if (!archivo_base64) {
+        res.status(400).json({ error: 'Falta archivo_base64.' });
+        return;
+      }
+
+      const mimeType = (tipo || '').includes('pdf')
+        ? 'application/pdf'
+        : ((tipo || '').includes('png') ? 'image/png' : 'image/jpeg');
+
+      const promptText = "Lee este contrato de crédito/mutuo entre vinculados económicos — puede cubrir UN SOLO desembolso o VARIOS en fechas distintas bajo el mismo pagaré/contrato marco — y devuelve un objeto JSON estricto con las siguientes llaves:\n"
+        + "- vinculado: string con el nombre de la contraparte del contribuyente en el contrato (el otro vinculado), null si no se identifica\n"
+        + "- fecha_suscripcion: string con la fecha de suscripción del contrato tal como aparece (ej: '27 de octubre de 2020'), null si no figura\n"
+        + "- monto: number con el monto principal del crédito (el del desembolso más reciente si hay varios), sin símbolos ni separadores de miles, null si no figura\n"
+        + "- moneda: string con la moneda del crédito (ej: 'USD', 'COP'), null si no figura\n"
+        + "- tasa_pactada: string con la tasa de interés pactada tal como aparece en el contrato (ej: '4,540% E.A.', 'SOFR + 2 puntos'), null si no figura\n"
+        + "- plazo: string con el plazo o vigencia del crédito tal como aparece, null si no figura\n"
+        + "- objeto: string con el objeto o destinación de los recursos del crédito, null si no figura\n"
+        + "- sintesis: string con la síntesis del contrato en español formal y tercera persona, lista para insertarse TAL CUAL en el Informe Local de Precios de Transferencia (apartado \"Contratos de Créditos\"), sin encabezados ni viñetas. Si el contrato cubre VARIOS desembolsos o modificaciones en fechas distintas, redacta UN PÁRRAFO POR CADA UNO, en orden cronológico, separados entre sí por una línea en blanco; si el contrato prevé consecuencias por mora o aceleración del plazo, ciérralo con un párrafo aparte que las describa. Sigue EXACTAMENTE este estilo y nivel de detalle (es un ejemplo de FORMA de un contrato de OTRO cliente — no copies sus cifras, sus partes ni sus fechas, redacta solo con los datos REALES de ESTE contrato):\n\n"
+        + "El 28 de diciembre 2020, AUTOLAND S.A.S., adquirió un préstamo con su accionista INVERSIONES SAN JERONIMO LTDA, el cual le permitió a la compañía cancelar todas sus obligaciones financieras. Dicho préstamo tiene un plazo de 3 años a una tasa de 4,54% con amortización anual de intereses y capital al vencimiento.\n\n"
+        + "Según pagaré el monto del préstamo principal es de USD 2.370.840.142 (Tres Millones de dólares de los estados unidos), la deuda será pagadera a la vista, debiendo ser restituida por el mutuario (AUTOLAND S.A.S.), dentro de los tres días hábiles siguientes desde su pago le sea solicitado por escrito por parte del Mutuante (INVERSIONES SAN JERONIMO LTDA).\n\n"
+        + "El no pago oportuno del mutuo, en la forma, condición y plazo señalados, hará exigible de inmediato el total de la obligación, en capital, la que se considera un plazo vencido.\n\n"
+        + "- confianza: número de 0 a 100\n\n"
+        + "NO inventes ni estimes ningún dato que no esté en el documento: usa null.\n"
+        + "Responde ÚNICAMENTE con el objeto JSON válido sin marcas markdown.";
+
+      const upstream = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL_DEFAULT}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { inline_data: { mime_type: mimeType, data: archivo_base64 } },
+                { text: promptText }
+              ]
+            }]
+          }),
+        }
+      );
+
+      const data = await upstream.json();
+      const cand = data && data.candidates && data.candidates[0];
+      const texto = cand && cand.content && cand.content.parts
+        ? cand.content.parts.map(p => p.text || '').join('')
+        : '';
+      if (upstream.ok && texto) {
+        const cleanJsonStr = texto.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+        const parsed = JSON.parse(cleanJsonStr);
+        res.json({
+          ...parsed,
+          _uso: {
+            modelo: GEMINI_MODEL_DEFAULT,
+            proveedor: 'gemini',
+            usage: {
+              input_tokens: (data.usageMetadata && data.usageMetadata.promptTokenCount) || 0,
+              output_tokens: (data.usageMetadata && data.usageMetadata.candidatesTokenCount) || 0,
+            },
+          },
+        });
+      } else {
+        res.status(upstream.status).json({ error: 'No se pudo extraer el contrato', raw: data });
+      }
+    } catch (err) {
+      console.error('Error extrayendo contrato:', err);
+      res.status(502).json({ error: 'Error procesando contrato con Gemini API', detail: err.message });
+    }
+  }
+);
+
 // Refresca mensualmente las cifras y la narrativa de la Sección III (III.A/III.B)
 // en Firestore. No se ejecuta en cada informe: ver spec
 // docs/superpowers/specs/2026-08-03-analisis-mercado-ia-design.md.
@@ -540,19 +642,41 @@ exports.actualizarRiesgoPaisJunioScheduled = onSchedule(
   corridaRiesgoPaisDamodaran,
 );
 
+/* Envuelve la corrida de una de las cuatro actualizaciones diarias (PRIME/TMC/SOFR/Moody's)
+   para avisar por correo si falla — pedido explícito del usuario, para enterarse sin tener que
+   revisar Cloud Logging a mano. El correo es un aviso adicional, no un reemplazo del log
+   de error normal: si el envío del correo también falla, se registra aparte pero la
+   ejecución original sigue marcándose como fallida (el `throw error` final). */
+async function corridaConAlertaCorreo(origen, fn) {
+  try {
+    await fn();
+  } catch (error) {
+    console.error(`${origen}: la corrida programada falló:`, error);
+    const { enviarAlertaError } = require('./alertaErrorCorreo');
+    await enviarAlertaError({
+      origen,
+      error,
+      gmailUser: GMAIL_USER.value(),
+      gmailAppPassword: GMAIL_APP_PASSWORD.value(),
+    }).catch((errCorreo) => console.error(`${origen}: además, no se pudo enviar el correo de alerta:`, errCorreo));
+    throw error;
+  }
+}
+
 /* Refresca la serie Prime (Banco de la República, SUAMECA) que usa `PrestamoTasas.jsx`
    para el trío de tasas de referencia del Método PC — a diario, a diferencia del Riesgo
-   País de arriba: Prime puede cambiar cualquier día. Sin secrets, mismo motivo que arriba. */
+   País de arriba: Prime puede cambiar cualquier día. */
 exports.actualizarPrimeBanrepScheduled = onSchedule(
   {
     schedule: '0 6 * * *',
     timeZone: 'America/Bogota',
     region: 'us-central1',
     timeoutSeconds: 120,
+    secrets: [GMAIL_USER, GMAIL_APP_PASSWORD],
   },
   async () => {
     const { actualizarPrimeBanrep } = require('./primeBanrep');
-    await actualizarPrimeBanrep();
+    await corridaConAlertaCorreo('PRIME (Banco de la República)', actualizarPrimeBanrep);
   },
 );
 
@@ -567,10 +691,48 @@ exports.actualizarTmcBanrepScheduled = onSchedule(
     timeZone: 'America/Bogota',
     region: 'us-central1',
     timeoutSeconds: 120,
+    secrets: [GMAIL_USER, GMAIL_APP_PASSWORD],
   },
   async () => {
     const { actualizarTmcBanrep } = require('./tmcBanrep');
-    await actualizarTmcBanrep();
+    await corridaConAlertaCorreo('TMC (Banco de la República)', actualizarTmcBanrep);
+  },
+);
+
+/* Refresca SOFR (Federal Reserve Bank of New York) que usa PrestamoTasas.jsx para el trío
+   de un préstamo pasivo. A diario, igual que PRIME y TMC y por el mismo motivo — ver
+   sofrNyFed.js. Corre 10 minutos después de TMC, sin razón funcional: solo para no
+   disparar las tres a la misma hora exacta. */
+exports.actualizarSofrNyFedScheduled = onSchedule(
+  {
+    schedule: '20 6 * * *',
+    timeZone: 'America/Bogota',
+    region: 'us-central1',
+    timeoutSeconds: 120,
+    secrets: [GMAIL_USER, GMAIL_APP_PASSWORD],
+  },
+  async () => {
+    const { actualizarSofrNyFed } = require('./sofrNyFed');
+    await corridaConAlertaCorreo('SOFR (Federal Reserve Bank of New York)', actualizarSofrNyFed);
+  },
+);
+
+/* Refresca Moody's Seasoned Aaa Corporate Bond Yield (FRED, Federal Reserve Bank of St.
+   Louis, serie AAA) que usa PrestamoTasas.jsx. A diario igual que PRIME/TMC/SOFR por
+   simplicidad operativa, aunque FRED solo publica un dato nuevo al mes — ver moodysFred.js.
+   Corre 10 minutos después de SOFR, sin razón funcional: solo para no disparar las cuatro a
+   la misma hora exacta. */
+exports.actualizarMoodysFredScheduled = onSchedule(
+  {
+    schedule: '30 6 * * *',
+    timeZone: 'America/Bogota',
+    region: 'us-central1',
+    timeoutSeconds: 120,
+    secrets: [GMAIL_USER, GMAIL_APP_PASSWORD],
+  },
+  async () => {
+    const { actualizarMoodysFred } = require('./moodysFred');
+    await corridaConAlertaCorreo("Moody's Seasoned Aaa (FRED)", actualizarMoodysFred);
   },
 );
 
