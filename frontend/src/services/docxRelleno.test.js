@@ -5036,6 +5036,27 @@ test('préstamo: sin `sintesisContratos` deja "Contratos de Créditos" vacía co
   assert.ok(avisos.includes('Contratos de Créditos'));
 });
 
+test('préstamo: sin `sintesisContratos`, el análisis del informe anterior prevalece —queda quemado— cuando ya hay texto real', () => {
+  /* Pedido explícito del usuario (2026-12-04): si este año no se sube ningún contrato, la
+     síntesis del AÑO ANTERIOR (que la plantilla base ya trae, porque en este sistema esa
+     plantilla suele ser literalmente el .docx filed del año pasado) es la que debe quedar
+     en el informe nuevo, sin marcarla para revisión manual ni vaciarla. El chequeo de
+     "¿ya tiene contenido real?" corre ANTES de mirar `sintesisContratos`, así que da igual
+     que ese campo falte del todo o venga vacío: el resultado es el mismo. */
+  const xml = '<w:p><w:t>A.    Contratos de Créditos</w:t></w:p>'
+    + '<w:p><w:t>El 15 de marzo de 2024, la Compañía adquirió un préstamo con su vinculado '
+    + 'por un plazo de 2 años a una tasa del 5% efectivo anual.</w:t></w:p>'
+    + '<w:p><w:t>B.    Principales Activos</w:t></w:p>';
+  const estudioSinCampo = { ...ESTUDIO_PRESTAMO_DOCX };
+  delete estudioSinCampo.sintesisContratos;
+  const avisos = [];
+  const salida = actualizarTablasOperacionesOoxml(xml, estudioSinCampo, avisos);
+  const texto = textoPlanoOoxml(salida);
+  assert.ok(texto.includes('El 15 de marzo de 2024, la Compañía adquirió un préstamo'),
+    'el análisis del año anterior queda quemado tal cual, no se borra ni se sustituye');
+  assert.ok(avisos.includes('Contratos de Créditos'));
+});
+
 test('préstamo: la Conclusión se redacta con la posición frente al rango cuando es favorable', () => {
   const xml = '<w:p><w:t>Tabla 6. Rango intercuartil</w:t></w:p>'
     + '<w:tbl><w:tr><w:tc><w:p><w:t>vieja</w:t></w:p></w:tc></w:tr></w:tbl>'
