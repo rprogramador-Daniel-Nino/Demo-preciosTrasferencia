@@ -238,9 +238,9 @@ export default function ChatVentana({ study, estudioId, usuario, onCerrar }) {
                 onKeyDown={alPresionarTeclaEnTitulo}
                 onBlur={cancelarEdicionTitulo}
                 maxLength={60}
-                className="flex-1 min-w-0 text-sm font-medium bg-transparent border-b border-[#0FA3A1] focus:outline-none text-zinc-800 dark:text-zinc-100"
+                className="flex-1 min-w-0 text-sm font-medium bg-transparent border-b border-[#0FA3A1] rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 text-zinc-800 dark:text-zinc-100"
               />
-              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={guardarTitulo} className="p-1 text-[#0FA3A1] flex-shrink-0" title="Guardar título">
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={guardarTitulo} className="p-1 text-[#0FA3A1] rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 flex-shrink-0" title="Guardar título">
                 <Check className="w-3.5 h-3.5" />
               </button>
             </>
@@ -249,7 +249,7 @@ export default function ChatVentana({ study, estudioId, usuario, onCerrar }) {
               <button
                 type="button"
                 onClick={() => setMostrarHilos(v => !v)}
-                className="flex items-center gap-1 text-sm font-medium text-zinc-800 dark:text-zinc-100 truncate min-w-0 hover:text-[#0FA3A1]"
+                className="flex items-center gap-1 text-sm font-medium text-zinc-800 dark:text-zinc-100 truncate min-w-0 rounded hover:text-[#0FA3A1] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
                 title="Ver chats anteriores de este estudio"
               >
                 <span className="truncate">{tituloHiloActivo}</span>
@@ -259,7 +259,7 @@ export default function ChatVentana({ study, estudioId, usuario, onCerrar }) {
                 <button
                   type="button"
                   onClick={iniciarEdicionTitulo}
-                  className="p-1 text-zinc-400 hover:text-[#0FA3A1] flex-shrink-0"
+                  className="p-1 text-zinc-400 hover:text-[#0FA3A1] rounded transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 flex-shrink-0"
                   title="Renombrar chat"
                 >
                   <Pencil className="w-3.5 h-3.5" />
@@ -272,7 +272,7 @@ export default function ChatVentana({ study, estudioId, usuario, onCerrar }) {
               <button
                 type="button"
                 onClick={empezarHiloNuevo}
-                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-[#0FA3A1] hover:bg-zinc-50 dark:hover:bg-zinc-800 border-b border-zinc-100 dark:border-zinc-800"
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-[#0FA3A1] hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0FA3A1]/50 border-b border-zinc-100 dark:border-zinc-800"
               >
                 <Plus className="w-3.5 h-3.5" /> Nuevo chat
               </button>
@@ -285,8 +285,8 @@ export default function ChatVentana({ study, estudioId, usuario, onCerrar }) {
                     <div className="flex-1 flex items-center justify-between px-3 py-2 text-xs">
                       <span className="text-zinc-500">¿Borrar este chat?</span>
                       <span className="flex items-center gap-2 flex-shrink-0">
-                        <button type="button" onClick={() => eliminarHilo(hilo.id)} className="text-red-600 hover:text-red-700 font-medium">Sí</button>
-                        <button type="button" onClick={() => setHiloAConfirmarBorrado(null)} className="text-zinc-400 hover:text-zinc-600">No</button>
+                        <button type="button" onClick={() => eliminarHilo(hilo.id)} className="text-red-600 hover:text-red-700 rounded transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50 font-medium">Sí</button>
+                        <button type="button" onClick={() => setHiloAConfirmarBorrado(null)} className="text-zinc-400 hover:text-zinc-600 rounded transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400/50">No</button>
                       </span>
                     </div>
                   ) : (
@@ -294,14 +294,14 @@ export default function ChatVentana({ study, estudioId, usuario, onCerrar }) {
                       <button
                         type="button"
                         onClick={() => abrirHilo(hilo)}
-                        className={`flex-1 min-w-0 text-left px-3 py-2 text-xs truncate hover:bg-zinc-50 dark:hover:bg-zinc-800 ${hilo.id === hiloActivoId ? 'bg-[#0FA3A1]/10 text-[#0FA3A1]' : 'text-zinc-600 dark:text-zinc-300'}`}
+                        className={`flex-1 min-w-0 text-left px-3 py-2 text-xs truncate hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0FA3A1]/50 ${hilo.id === hiloActivoId ? 'bg-[#0FA3A1]/10 text-[#0FA3A1]' : 'text-zinc-600 dark:text-zinc-300'}`}
                       >
                         {hilo.titulo || TITULO_NUEVO_CHAT}
                       </button>
                       <button
                         type="button"
                         onClick={() => setHiloAConfirmarBorrado(hilo.id)}
-                        className="p-2 text-zinc-300 hover:text-red-500 flex-shrink-0"
+                        className="p-2 text-zinc-300 hover:text-red-500 rounded transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50 flex-shrink-0"
                         title="Borrar chat"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -313,7 +313,7 @@ export default function ChatVentana({ study, estudioId, usuario, onCerrar }) {
             </div>
           )}
         </div>
-        <button type="button" onClick={onCerrar} className="p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 flex-shrink-0">
+        <button type="button" onClick={onCerrar} className="p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 rounded transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 flex-shrink-0">
           <X className="w-4 h-4" />
         </button>
       </div>
@@ -370,7 +370,7 @@ export default function ChatVentana({ study, estudioId, usuario, onCerrar }) {
           {adjuntos.map((a, i) => (
             <span key={i} className="flex items-center gap-1 text-[11px] bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 rounded-full pl-2 pr-1 py-0.5">
               {a.nombre}
-              <button type="button" onClick={() => quitarAdjunto(i)} className="hover:text-red-500">
+              <button type="button" onClick={() => quitarAdjunto(i)} className="hover:text-red-500 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50">
                 <X className="w-3 h-3" />
               </button>
             </span>
@@ -391,7 +391,7 @@ export default function ChatVentana({ study, estudioId, usuario, onCerrar }) {
         <button
           type="button"
           onClick={() => inputArchivoRef.current?.click()}
-          className="p-2 text-zinc-400 hover:text-[#0FA3A1] flex-shrink-0"
+          className="p-2 text-zinc-400 hover:text-[#0FA3A1] rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 flex-shrink-0"
           title="Adjuntar documento"
         >
           <Paperclip className="w-4 h-4" />
@@ -402,13 +402,13 @@ export default function ChatVentana({ study, estudioId, usuario, onCerrar }) {
           onKeyDown={alPresionarTecla}
           placeholder="Escriba su pregunta…"
           rows={1}
-          className="flex-1 resize-none rounded-lg border border-zinc-200 dark:border-zinc-700 bg-transparent px-2.5 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-[#0FA3A1] max-h-24"
+          className="flex-1 resize-none rounded-lg border border-zinc-200 dark:border-zinc-700 bg-transparent px-2.5 py-1.5 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] max-h-24"
         />
         <button
           type="button"
           onClick={enviar}
           disabled={enviando || !texto.trim()}
-          className="p-2 rounded-lg bg-[#0FA3A1] text-white disabled:opacity-40 flex-shrink-0"
+          className="p-2 rounded-lg bg-[#0FA3A1] hover:bg-[#0B7C7A] text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 disabled:opacity-40 disabled:hover:bg-[#0FA3A1] flex-shrink-0"
           title="Enviar"
         >
           <Send className="w-4 h-4" />

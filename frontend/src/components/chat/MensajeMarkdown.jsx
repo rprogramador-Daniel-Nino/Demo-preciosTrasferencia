@@ -25,7 +25,12 @@ const COMPONENTES = {
   ol: ({ children }) => <ol className="list-decimal pl-4 my-1 space-y-0.5">{children}</ol>,
   li: ({ children }) => <li className="leading-snug">{children}</li>,
   a: ({ children, href }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="underline break-all">
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="underline break-all transition-opacity hover:opacity-75 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
+    >
       {children}
     </a>
   ),

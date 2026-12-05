@@ -36,7 +36,7 @@ export default function BandejaEstudios({
       <button
         type="button"
         onClick={() => setAbierto((a) => !a)}
-        className="w-full flex items-center gap-2 p-4 border-b border-zinc-200 dark:border-zinc-800 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors"
+        className="w-full flex items-center gap-2 p-4 border-b border-zinc-200 dark:border-zinc-800 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0FA3A1]/50"
       >
         {abierto ? <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" /> : <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />}
         <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">{titulo}</h3>
@@ -75,7 +75,12 @@ export default function BandejaEstudios({
                     <tr
                       key={study.id}
                       onClick={() => selectStudy(study.id)}
-                      className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 cursor-pointer transition-colors"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectStudy(study.id); }
+                      }}
+                      role="button"
+                      tabIndex={0}
+                      className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0FA3A1]/50"
                     >
                       {/* El identificador del documento, visible: los errores de la base lo
                           nombran («no se pudo guardar … estudios/study_1785772970844») y sin
@@ -107,14 +112,14 @@ export default function BandejaEstudios({
                           <button
                             onClick={() => duplicateStudy(study.id)}
                             title="Duplicar"
-                            className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 hover:text-zinc-700 transition-colors"
+                            className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 hover:text-zinc-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
                           >
                             <Copy className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => onEliminar(study)}
                             title="Eliminar"
-                            className="p-1.5 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-lg text-zinc-500 hover:text-red-600 transition-colors"
+                            className="p-1.5 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-lg text-zinc-500 hover:text-red-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

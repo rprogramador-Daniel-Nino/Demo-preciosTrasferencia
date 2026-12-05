@@ -240,9 +240,9 @@ function ActividadDeLaComparable({ row, alEditarActividad, alRedactar, redactand
             onClick={alRedactar}
             disabled={redactandoEsta}
             title="Convierte lo que hay escrito en el párrafo de actividad del ANEXO B, en español"
-            className="mt-1 text-[9.5px] px-1.5 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-[#0FA3A1] hover:text-[#0FA3A1] disabled:opacity-50 disabled:cursor-wait transition-colors"
+            className="mt-1 inline-flex items-center gap-1 text-[9.5px] px-1.5 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-[#0FA3A1] hover:text-[#0FA3A1] disabled:opacity-50 disabled:cursor-wait transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
           >
-            {redactandoEsta ? 'Redactando…' : 'Redactar para el informe'}
+            {redactandoEsta ? <><RefreshCw className="w-2.5 h-2.5 animate-spin" /> Redactando…</> : 'Redactar para el informe'}
           </button>
         )}
         <ProcedenciaDeLaActividad row={row} hayTexto={!!texto} />
@@ -392,7 +392,7 @@ function CostoDelFiltro({ paso, universo, expandido, alExpandir }) {
         <button
           type="button"
           onClick={alExpandir}
-          className="text-[10px] text-[#0B7C7A] dark:text-[#0FA3A1] hover:underline"
+          className="text-[10px] text-[#0B7C7A] dark:text-[#0FA3A1] hover:underline rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
         >
           {expandido ? 'ocultar' : 'ver'}
         </button>
@@ -2605,12 +2605,12 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
           <button
             type="button"
             onClick={traerContinuidadDelCatalogo}
-            disabled={loadingPriorStudy}
-            className="flex items-center gap-2 text-xs font-semibold px-3 py-2.5 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+            disabled={loadingPriorStudy || (catalogo && catalogo.enCurso)}
+            className="flex items-center gap-2 text-xs font-semibold px-3 py-2.5 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-wait transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
             title="Toma como referencia de continuidad las comparables que el equipo ya registró para el año anterior"
           >
-            <Layers className="w-4 h-4" />
-            Traer del catálogo del año anterior
+            {catalogo && catalogo.enCurso ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Layers className="w-4 h-4" />}
+            {catalogo && catalogo.enCurso ? 'Consultando…' : 'Traer del catálogo del año anterior'}
           </button>
 
           {priorStudyMsg && (
@@ -2702,8 +2702,9 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
             <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">Actividad Económica Detectada de la Empresa *</h3>
           </div>
           <button
+            type="button"
             onClick={() => { setEditingAct(!editingAct); setActInput(actividad); }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900 text-xs font-semibold text-zinc-700 dark:text-zinc-300 transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900 text-xs font-semibold text-zinc-700 dark:text-zinc-300 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
           >
             <Edit3 className="w-3.5 h-3.5" />
             Editar
@@ -2727,6 +2728,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
             />
             <div className="flex gap-2">
               <button
+                type="button"
                 onClick={() => {
                   setActividad(actInput);
                   updateStudy({ actividad_especifica: actInput });
@@ -2734,13 +2736,14 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                   setSelectionFunnel(null);
                   setMotorAuditoria(null);
                 }}
-                className="bg-[#0FA3A1] text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
+                className="bg-[#0FA3A1] hover:bg-[#0B7C7A] text-white px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
               >
                 Guardar Actividad
               </button>
               <button
+                type="button"
                 onClick={() => setEditingAct(false)}
-                className="bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 px-3 py-1.5 rounded-lg text-xs font-semibold"
+                className="bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
               >
                 Cancelar
               </button>
@@ -2923,7 +2926,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                       type="button"
                       onClick={() => curarValidas({ forzar: true })}
                       disabled={curando || !universo.length}
-                      className="ml-auto text-[10.5px] px-2 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                      className="ml-auto text-[10.5px] px-2 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
                       title="Descarta el veredicto guardado y vuelve a curar desde cero las candidatas que pasan los filtros del paso 2"
                     >
                       ↻ Volver a curar
@@ -3026,7 +3029,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                     <select
                       value={engineConfig.perdidaOp}
                       onChange={(e) => cambiarConfig('perdidaOp', e.target.value)}
-                      className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none"
+                      className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1]"
                     >
                       <option value="excluir">Excluir (criterio conservador DIAN)</option>
                       <option value="incluir">Incluir (criterio OCDE)</option>
@@ -3055,7 +3058,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                       title={engineConfig.perdidaOp === 'excluir'
                         ? 'Cambie «Pérdidas Operativas» a Incluir para poder pedir comparables en pérdida'
                         : 'Cuántas comparables en pérdida debe traer la muestra, dentro del N objetivo'}
-                      className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] disabled:opacity-40 disabled:cursor-not-allowed"
                     />
                     <span className="text-[10px] text-zinc-400 mt-1">
                       {engineConfig.perdidaOp === 'excluir'
@@ -3077,7 +3080,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                     <select
                       value={engineConfig.control ?? 'excluir'}
                       onChange={(e) => cambiarConfig('control', e.target.value)}
-                      className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none"
+                      className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1]"
                     >
                       <option value="excluir">Excluir controladas</option>
                       <option value="incluir">Incluir</option>
@@ -3100,7 +3103,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                       value={engineConfig.umbralControl ?? 50}
                       disabled={(engineConfig.control ?? 'excluir') !== 'excluir'}
                       onChange={(e) => cambiarConfig('umbralControl', Number(e.target.value))}
-                      className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none disabled:opacity-40"
+                      className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] disabled:opacity-40"
                     />
                     <span className="text-[10px] text-zinc-400 mt-1">
                       Baje el umbral y el filtro se endurece: se ve al instante en el número de arriba.
@@ -3160,7 +3163,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                           type="button"
                           onClick={redactarJustificacion}
                           disabled={redactando}
-                          className="text-[11px] font-semibold px-3 py-1.5 rounded-lg bg-[#0FA3A1] text-white hover:bg-[#0B7C7A] disabled:opacity-50 flex items-center gap-1.5"
+                          className="text-[11px] font-semibold px-3 py-1.5 rounded-lg bg-[#0FA3A1] text-white hover:bg-[#0B7C7A] disabled:opacity-50 disabled:cursor-wait flex items-center gap-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
                         >
                           {redactando
                             ? <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Redactando…</>
@@ -3193,14 +3196,14 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                                 cambiarConfig('justificacionPerdida', borradorJustificacion);
                                 setBorradorJustificacion(null);
                               }}
-                              className="text-[11px] font-semibold px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                              className="text-[11px] font-semibold px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                             >
                               Usar este texto
                             </button>
                             <button
                               type="button"
                               onClick={() => setBorradorJustificacion(null)}
-                              className="text-[11px] px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                              className="text-[11px] px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
                             >
                               Descartar
                             </button>
@@ -3222,7 +3225,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                 <button
                   type="button"
                   onClick={() => setAfinacionesAbiertas(!afinacionesAbiertas)}
-                  className="w-full flex items-center justify-between gap-2 p-3 text-left hover:bg-zinc-50 dark:hover:bg-zinc-900/40 rounded-lg transition-colors"
+                  className="w-full flex items-center justify-between gap-2 p-3 text-left hover:bg-zinc-50 dark:hover:bg-zinc-900/40 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0FA3A1]/50"
                 >
                   <span className="flex items-center gap-1.5">
                     {afinacionesAbiertas
@@ -3257,7 +3260,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                         max="30"
                         value={engineConfig.nTarget}
                         onChange={(e) => cambiarConfig('nTarget', Number(e.target.value))}
-                        className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none"
+                        className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1]"
                       />
                       <span className="text-[10px] text-zinc-400 mt-1">
                         Cuántas entran en la muestra. Piso normativo del motor: {MINIMO_COMPARABLES}.
@@ -3277,7 +3280,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                       <select
                         value={engineConfig.holding}
                         onChange={(e) => cambiarConfig('holding', e.target.value)}
-                        className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none"
+                        className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1]"
                       >
                         <option value="excluir">Excluir (sin actividad propia)</option>
                         <option value="incluir">Incluir</option>
@@ -3300,7 +3303,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                       <select
                         value={engineConfig.saldoNegativo}
                         onChange={(e) => cambiarConfig('saldoNegativo', e.target.value)}
-                        className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none"
+                        className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1]"
                       >
                         <option value="excluir">Excluir (datos no verosímiles)</option>
                         <option value="incluir">Incluir</option>
@@ -3316,7 +3319,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                       <select
                         value={engineConfig.geo}
                         onChange={(e) => cambiarConfig('geo', e.target.value)}
-                        className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none"
+                        className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1]"
                       >
                         <option value="ninguna">Global</option>
                         <option value="LATAM">América Latina</option>
@@ -3404,7 +3407,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                 <button
                   onClick={runEngineSelection}
                   disabled={loadingSelection || curando}
-                  className={'flex items-center gap-2 text-white px-5 py-2.5 rounded-lg text-xs font-bold transition-colors shadow-sm ' +
+                  className={'flex items-center gap-2 text-white px-5 py-2.5 rounded-lg text-xs font-bold transition-colors shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 ' +
                     (loadingSelection || curando ? 'bg-zinc-400 cursor-not-allowed' : 'bg-[#0FA3A1] hover:bg-[#0B7C7A] cursor-pointer')}
                   title={curando ? 'Espere a que termine la curación por IA' : undefined}
                 >
@@ -3431,7 +3434,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                   <button
                     onClick={otraCombinacion}
                     disabled={loadingSelection || curando}
-                    className={'flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-bold border transition-colors '
+                    className={'flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-bold border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 '
                       + (loadingSelection || curando
                         ? 'border-zinc-300 text-zinc-400 cursor-not-allowed'
                         : 'border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer')}
@@ -3461,7 +3464,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                             key={dir}
                             onClick={() => otraCombinacion(dir)}
                             disabled={loadingSelection || curando}
-                            className={'flex items-center gap-1 px-2.5 py-2.5 rounded-lg text-[11px] font-bold border transition-colors '
+                            className={'flex items-center gap-1 px-2.5 py-2.5 rounded-lg text-[11px] font-bold border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 '
                               + (loadingSelection || curando
                                 ? 'border-zinc-300 text-zinc-400 cursor-not-allowed'
                                 : (selectionFunnel.direccionAlternativa === dir
@@ -3491,11 +3494,11 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                     <button
                       onClick={priorizarContinuidad}
                       disabled={loadingSelection || curando}
-                      className={'flex items-center gap-1 px-2.5 py-2.5 rounded-lg text-[11px] font-bold border transition-colors '
+                      className={'flex items-center gap-1 px-2.5 py-2.5 rounded-lg text-[11px] font-bold border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 '
                         + (loadingSelection || curando
                           ? 'border-zinc-300 text-zinc-400 cursor-not-allowed'
                           : (selectionFunnel && selectionFunnel.priorizoContinuidad
-                            ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-400 cursor-pointer'
+                            ? 'border-[#0FA3A1] bg-[#0FA3A1]/10 text-[#0B7C7A] dark:text-[#0FA3A1] cursor-pointer'
                             : 'border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer'))}
                       title={'Rescata las comparables del estudio anterior que el filtro de pérdidas '
                         + 'operativas dejó fuera, y evita que la cuota de negativas las desplace. NO '
@@ -3772,10 +3775,10 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                   type="button"
                   onClick={buscarEeffGuardados}
                   disabled={uploadingEEFF || !comparables.length || (eeffGuardados && eeffGuardados.buscando)}
-                  className="flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
                   title="Consulta en la base compartida si alguna de estas comparables ya tiene cifras cargadas para el mismo año"
                 >
-                  <Layers className="w-4 h-4" />
+                  {eeffGuardados && eeffGuardados.buscando ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Layers className="w-4 h-4" />}
                   {eeffGuardados && eeffGuardados.buscando ? 'Consultando la base…' : 'Buscar cifras ya cargadas por el equipo'}
                 </button>
 
@@ -3799,7 +3802,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                       <button
                         type="button"
                         onClick={aplicarEeffGuardados}
-                        className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-[#0FA3A1] hover:bg-[#0B7C7A] text-white"
+                        className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-[#0FA3A1] hover:bg-[#0B7C7A] text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
                       >
                         Aplicarlas a las filas vacías
                       </button>
@@ -3817,10 +3820,10 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                   type="button"
                   onClick={redactarDescripcionesPendientes}
                   disabled={redactandoDescripciones || !comparables.some((c) => String(c.desc || '').trim() && !c.descActividad)}
-                  className="flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
                   title="Redacta en español, con IA, la descripción de actividad de las comparables que todavía no la tienen. El ANEXO B publica esta descripción para todas, así que sin redactar se radica el texto en inglés de Capital IQ."
                 >
-                  <Sparkles className="w-4 h-4" />
+                  {redactandoDescripciones ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                   {redactandoDescripciones ? 'Redactando…' : 'Redactar descripciones pendientes'}
                 </button>
               </div>
@@ -4368,7 +4371,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                 <select
                   value={cmode}
                   onChange={(e) => setCmode(e.target.value)}
-                  className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-medium focus:outline-none text-zinc-950 dark:text-zinc-100"
+                  className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100"
                 >
                   <option value="all">Todas las comparables</option>
                   <option value="intl">Solo Internacionales</option>
@@ -4376,8 +4379,9 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                 </select>
               </div>
               <button
+                type="button"
                 onClick={addComparable}
-                className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0B7C7A] text-white rounded-lg px-4 py-2 text-xs font-semibold transition-colors shadow-sm cursor-pointer"
+                className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0B7C7A] text-white rounded-lg px-4 py-2 text-xs font-semibold transition-colors shadow-sm cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Agregar Comparable Manual
@@ -4545,8 +4549,9 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
                       </td>
                       <td className="py-2 px-3 text-center">
                         <button
+                          type="button"
                           onClick={() => removeComparable(idx)}
-                          className="p-1 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-lg text-zinc-400 hover:text-red-600 transition-colors cursor-pointer"
+                          className="p-1 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-lg text-zinc-400 hover:text-red-600 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -4564,7 +4569,7 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
               type="button"
               onClick={handleExportarExcel}
               disabled={!comparables.length}
-              className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0B7C7A] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg px-5 py-2.5 text-xs font-bold transition-colors shadow-sm cursor-pointer"
+              className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0B7C7A] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg px-5 py-2.5 text-xs font-bold transition-colors shadow-sm cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
               title="Genera un Excel con los filtros aplicados, las comparables (seleccionadas, rechazadas y en reserva), el rango intercuartil y el desglose del ajuste de capital de trabajo"
             >
               <FileSpreadsheet className="w-4 h-4" />

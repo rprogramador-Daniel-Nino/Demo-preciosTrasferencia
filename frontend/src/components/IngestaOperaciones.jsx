@@ -253,7 +253,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
 
       {/* Recuadro de Carga de Archivo */}
       <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-4">
-        <div className={`border-2 border-dashed rounded-xl p-6 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30 ${
+        <div className={`border-2 border-dashed rounded-xl p-6 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] focus-within:border-[#0FA3A1] focus-within:ring-2 focus-within:ring-[#0FA3A1]/30 transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30 ${
           mostrarErrores && study.tipo_estudio === 'prestamo' && !operacionesPrestamoCompleto(study).ok
             ? 'border-rose-400 dark:border-rose-700'
             : 'border-zinc-200 dark:border-zinc-800'
@@ -293,7 +293,9 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
               ? 'bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 text-emerald-800 dark:text-emerald-300'
               : 'bg-rose-50 dark:bg-rose-950/20 border border-rose-200 text-rose-800 dark:text-rose-300'
           }`}>
-            <CheckCircle2 className="w-5 h-5 text-emerald-500 flex-shrink-0" />
+            {excelMsg.includes('✅')
+              ? <CheckCircle2 className="w-5 h-5 text-emerald-500 flex-shrink-0" />
+              : <AlertTriangle className="w-5 h-5 text-rose-500 flex-shrink-0" />}
             <span className="font-medium text-sm">{excelMsg}</span>
           </div>
         )}
@@ -493,7 +495,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
             <button
               type="button"
               onClick={agregarPrestamo}
-              className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#0FA3A1]/10 text-[#0FA3A1] hover:bg-[#0FA3A1]/20 transition-colors"
+              className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#0FA3A1]/10 text-[#0FA3A1] hover:bg-[#0FA3A1]/20 transition-colors focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50"
             >
               + Agregar préstamo
             </button>
@@ -581,7 +583,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
                           type="button"
                           onClick={() => eliminarPrestamo(i)}
                           title="Quitar esta operación"
-                          className="p-1 rounded hover:bg-red-50 dark:hover:bg-red-950/20 text-zinc-400 hover:text-red-600 transition-colors"
+                          className="p-1 rounded hover:bg-red-50 dark:hover:bg-red-950/20 text-zinc-400 hover:text-red-600 transition-colors focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

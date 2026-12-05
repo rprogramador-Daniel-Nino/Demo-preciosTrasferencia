@@ -426,7 +426,7 @@ export default function IngestaCifras({ study, updateStudy }) {
             con el total de gastos. De cada cifra se comprueba que esté impresa en el documento.
           </p>
 
-          <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-xl p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30">
+          <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-xl p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] focus-within:border-[#0FA3A1] focus-within:ring-2 focus-within:ring-[#0FA3A1]/30 transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30">
             <input
               type="file"
               accept=".xlsx,.xls,.pdf,image/*"
@@ -460,7 +460,9 @@ export default function IngestaCifras({ study, updateStudy }) {
                 ? 'bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 text-emerald-800 dark:text-emerald-300'
                 : 'bg-rose-50 dark:bg-rose-950/20 border border-rose-200 text-rose-800 dark:text-rose-300'
             }`}>
-              <CheckCircle2 className="w-4 h-4 text-emerald-500 flex-shrink-0" />
+              {eeffMsg.includes('✅')
+                ? <CheckCircle2 className="w-4 h-4 text-emerald-500 flex-shrink-0" />
+                : <AlertTriangle className="w-4 h-4 text-rose-500 flex-shrink-0" />}
               <span>{eeffMsg}</span>
             </div>
           )}
@@ -512,7 +514,7 @@ export default function IngestaCifras({ study, updateStudy }) {
                             key={j}
                             type="button"
                             onClick={() => elegirCandidataRelacionada(a.campo, c)}
-                            className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors"
+                            className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50"
                           >
                             Usar «{c.rotulo}» ({fmt(c.valor)})
                           </button>
@@ -738,13 +740,13 @@ export default function IngestaCifras({ study, updateStudy }) {
                       type="checkbox"
                       checked={Boolean(fila.esSubtotal)}
                       onChange={(e) => handleActivoDetalleChange(i, 'esSubtotal', e.target.checked)}
-                      className="accent-[#0FA3A1]"
+                      className="accent-[#0FA3A1] focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50"
                     />
                   </label>
                   <button
                     type="button"
                     onClick={() => handleEliminarActivoDetalle(i)}
-                    className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+                    className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50"
                     aria-label="Eliminar rubro"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -757,7 +759,7 @@ export default function IngestaCifras({ study, updateStudy }) {
           <button
             type="button"
             onClick={handleAgregarActivoDetalle}
-            className="flex items-center gap-1.5 text-xs font-semibold text-[#0FA3A1] hover:underline"
+            className="flex items-center gap-1.5 text-xs font-semibold text-[#0FA3A1] hover:underline transition-colors rounded focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50"
           >
             <Plus className="w-4 h-4" />
             Agregar rubro
@@ -812,7 +814,7 @@ export default function IngestaCifras({ study, updateStudy }) {
               id="useadj"
               checked={study.useadj || false}
               onChange={(e) => handleFieldChange('useadj', e.target.checked)}
-              className="accent-[#0FA3A1]"
+              className="accent-[#0FA3A1] focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50"
             />
             <label htmlFor="useadj" className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 select-none">
               Aplicar ajuste de cuentas de capital

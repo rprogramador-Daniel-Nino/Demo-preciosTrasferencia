@@ -37,7 +37,7 @@ export default function Dashboard({ indice = [], compartidos = [], abrirComparti
         </div>
         <button
           onClick={() => newStudy()}
-          className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0B7C7A] text-white rounded-lg px-4 py-2 text-sm font-semibold transition-colors shadow-sm cursor-pointer"
+          className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0B7C7A] text-white rounded-lg px-4 py-2 text-sm font-semibold transition-colors shadow-sm cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#09090b]"
         >
           <Plus className="w-4 h-4" />
           Nuevo Estudio
@@ -150,7 +150,12 @@ export default function Dashboard({ indice = [], compartidos = [], abrirComparti
                   <tr
                     key={c.duenoUid + '/' + c.id}
                     onClick={() => abrirCompartido(c)}
-                    className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 cursor-pointer transition-colors"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrirCompartido(c); }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0FA3A1]/50"
                   >
                     <td className="py-3 px-4 font-medium text-zinc-900 dark:text-zinc-100">
                       {c.ent}
@@ -192,7 +197,7 @@ export default function Dashboard({ indice = [], compartidos = [], abrirComparti
             <div className="mt-5 flex justify-end gap-3">
               <button
                 onClick={() => setPendingDelete(null)}
-                className="px-4 py-2 text-sm font-semibold rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                className="px-4 py-2 text-sm font-semibold rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
               >
                 Cancelar
               </button>
@@ -201,7 +206,7 @@ export default function Dashboard({ indice = [], compartidos = [], abrirComparti
                   deleteStudy(pendingDelete.id);
                   setPendingDelete(null);
                 }}
-                className="px-4 py-2 text-sm font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white transition-colors"
+                className="px-4 py-2 text-sm font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0c0c0f]"
               >
                 Eliminar
               </button>

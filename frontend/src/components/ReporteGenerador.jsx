@@ -1962,8 +1962,9 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
               cuanto `study.criteriosScreening` tenía algo, así que si esos criterios
               habían quedado mal leídos en la importación inicial no había forma de
               corregirlos desde esta pantalla. */}
-          <div className="relative">
+          <div className="relative focus-within:ring-2 focus-within:ring-[#0FA3A1]/50 rounded-lg">
             <button
+              tabIndex={-1}
               className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-2 text-xs font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer"
               title="Suba de nuevo el export de Capital IQ para completar o corregir solo los criterios de búsqueda (Tabla de Códigos SIC), sin tocar las comparables ya seleccionadas"
             >
@@ -1982,12 +1983,12 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
                 }
                 e.target.value = null;
               }}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer focus:outline-none"
             />
           </div>
 
-          <div className="relative">
-            <button className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-2 text-xs font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer">
+          <div className="relative focus-within:ring-2 focus-within:ring-[#0FA3A1]/50 rounded-lg">
+            <button tabIndex={-1} className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-2 text-xs font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer">
               {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
               Subir Otra Plantilla Word
             </button>
@@ -2002,7 +2003,7 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
                 // Añade esta línea para limpiar el input
                 e.target.value = null;
               }}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer focus:outline-none"
             />
           </div>
           {/* Sólo con plantilla marcada: en la ruta por literales no hay marcado
@@ -2014,9 +2015,9 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
               onClick={volverAMarcar}
               disabled={loading}
               title="Descarta el marcado guardado y vuelve a marcar la plantilla con IA"
-              className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-2 text-xs font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-2 text-xs font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
               Volver a marcar
             </button>
           )}
@@ -2027,7 +2028,7 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
             onClick={actualizarInformacion}
             disabled={actualizando || generandoDocx}
             title="Vuelve a leer el análisis de mercado y del sector, y rehace la vista previa con los datos actuales del estudio"
-            className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-2 text-xs font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-2 text-xs font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
           >
             <RefreshCw className={'w-3.5 h-3.5' + (actualizando ? ' animate-spin' : '')} />
             {actualizando ? 'Actualizando…' : 'Actualizar información'}
@@ -2036,9 +2037,9 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
             onClick={descargarDocx}
             disabled={generandoDocx || analisisMercado === undefined || loading}
             title="Word real (OOXML): saltos de página, encabezado y tablas exactos"
-            className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0B7C7A] text-white rounded-lg px-4 py-2 text-xs font-semibold transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0B7C7A] text-white rounded-lg px-4 py-2 text-xs font-semibold transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0c0f]"
           >
-            <FileDown className="w-3.5 h-3.5" />
+            {generandoDocx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
             {generandoDocx ? 'Generando…' : 'Descargar Word (.docx)'}
           </button>
           {/* Siempre visible y habilitado, tenga o no plantilla el estudio: es justo la
@@ -2049,14 +2050,14 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
             onClick={crearSinPlantilla}
             disabled={generandoSinPlantilla}
             title="Genera un borrador de trabajo solo con los datos ya ingresados al estudio, sin partir de ninguna plantilla ni informe de referencia. No trae la redacción legal del Informe Local: complétalo antes de radicar."
-            className="flex items-center gap-2 bg-white dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-[#f8fafc] dark:hover:bg-zinc-800 rounded-lg px-4 py-2 text-xs font-semibold transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex items-center gap-2 bg-white dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-[#f8fafc] dark:hover:bg-zinc-800 rounded-lg px-4 py-2 text-xs font-semibold transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
           >
             {generandoSinPlantilla ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
             {generandoSinPlantilla ? 'Generando…' : 'Crear sin plantilla'}
           </button>
           <button
             onClick={handleDownload}
-            className="flex items-center gap-2 bg-white dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-[#f8fafc] dark:hover:bg-zinc-800 rounded-lg px-4 py-2 text-xs font-semibold transition-colors shadow-sm cursor-pointer"
+            className="flex items-center gap-2 bg-white dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-[#f8fafc] dark:hover:bg-zinc-800 rounded-lg px-4 py-2 text-xs font-semibold transition-colors shadow-sm cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
           >
             <FileDown className="w-3.5 h-3.5" />
             Descargar .doc (anterior)
@@ -2097,13 +2098,13 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
                     <button
                       onClick={() => quitarPaginasDeAnexo(a.clave)}
                       title="Vuelve a las páginas del informe de referencia"
-                      className="shrink-0 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                      className="shrink-0 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors cursor-pointer rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   )}
-                  <div className="relative shrink-0">
-                    <button className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-3 py-1.5 text-[11px] font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer">
+                  <div className="relative shrink-0 focus-within:ring-2 focus-within:ring-[#0FA3A1]/50 rounded-lg">
+                    <button tabIndex={-1} className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-3 py-1.5 text-[11px] font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer">
                       {cargandoAnexo === a.clave
                         ? <Loader2 className="w-3 h-3 animate-spin" />
                         : <Upload className="w-3 h-3" />}
@@ -2118,7 +2119,7 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
                         e.target.value = null;
                         if (f) reemplazarPaginasDeAnexo(a, f);
                       }}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer focus:outline-none"
                     />
                   </div>
                 </li>
@@ -2172,10 +2173,12 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
           <button
             type="button"
             onClick={regenerarSector}
-            className="shrink-0 px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40 font-medium"
+            disabled={sectorEnCurso}
+            className="shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40 font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
             title="Rehace la corrida del sector para esta actividad y año, aunque ya haya una guardada (tarda dos o tres minutos)"
           >
-            Regenerar III.C
+            {sectorEnCurso && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            {sectorEnCurso ? 'Regenerando…' : 'Regenerar III.C'}
           </button>
         </div>
       )}
@@ -2270,7 +2273,7 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
             <style>{cssPrevio}</style>
             <div
               dangerouslySetInnerHTML={{ __html: htmlContent }}
-              className={'focus:outline-none' + (tienePaginas ? '' : ' pagina')}
+              className={'focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 rounded' + (tienePaginas ? '' : ' pagina')}
               contentEditable
               suppressContentEditableWarning
               onBlur={(e) => setHtmlContent(e.currentTarget.innerHTML)}

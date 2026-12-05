@@ -53,7 +53,7 @@ export default function Layout({
             </div>
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 hidden md:block"
+              className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 hidden md:block transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
             >
               {sidebarOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -74,7 +74,7 @@ export default function Layout({
                   onClick={() => alcanzable && setActiveTab(item.id)}
                   disabled={!alcanzable}
                   title={alcanzable ? undefined : 'Confirma la etapa anterior para desbloquear esta'}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${!alcanzable
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 ${!alcanzable
                       ? 'text-zinc-400 dark:text-zinc-600 cursor-not-allowed'
                       : isActive
                         ? 'bg-[#0FA3A1]/15 text-[#0FA3A1] dark:bg-[#0FA3A1]/10'
@@ -106,7 +106,7 @@ export default function Layout({
             {mostrarSidebar && (
               <button
                 onClick={() => setSidebarOpen(!sidebarOpen)}
-                className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 md:hidden"
+                className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 md:hidden transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
               >
                 <Menu className="w-5 h-5" />
               </button>
@@ -125,7 +125,7 @@ export default function Layout({
                 disabled={finalizado}
                 className={finalizado
                   ? 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 cursor-default'
-                  : 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500 text-white hover:bg-emerald-600 transition-colors'}
+                  : 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500 text-white hover:bg-emerald-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0c0c0f]'}
               >
                 {finalizado ? '✓ Finalizado' : 'Finalizar estudio'}
               </button>
@@ -134,7 +134,7 @@ export default function Layout({
             {/* Theme Toggle */}
             <button
               onClick={() => setDarkMode(!darkMode)}
-              className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 dark:text-zinc-400 transition-colors"
+              className="p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 dark:text-zinc-400 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
               title={darkMode ? "Modo Claro" : "Modo Oscuro"}
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -143,7 +143,7 @@ export default function Layout({
                 solo cierra el estudio activo y vuelve al Dashboard. */}
             <button
               onClick={cerrarSesion}
-              className="p-2 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-lg text-red-500 dark:text-red-400 transition-colors"
+              className="p-2 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-lg text-red-500 dark:text-red-400 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50"
               title="Cerrar sesión"
             >
               <LogOut className="w-4 h-4" />
