@@ -19,7 +19,7 @@ import {
   aplicarLetraMacroOoxml,
   actualizarFormulasMatematicasOoxml,
   localizarAnexosOoxml, anexosDelDocumento, problemaDeIntegridadOoxml,
-  generarTablaOoxml, medidaDeImagenAnexoB, generarTablaOoxmlConVinculado,
+  generarTablaOoxml, medidaDeImagenAnexoB, generarTablaOoxmlConVinculado, bloquesSinSolape,
 } from './docxRelleno.js';
 import { codificarPNG, aBase64, deBase64 } from './png.js';
 import { FUENTE_TABLA, PUNTOS_TABLA } from './estiloDocumento.js';
@@ -2068,6 +2068,49 @@ test('localizarBloqueProsaTrasEncabezado devuelve null si no encuentra el encabe
 test('localizarBloqueProsaTrasEncabezado devuelve null si tras el inicio no aparece ningún encabezado posterior', () => {
   const xml = parrafoXml('A.    Contratos de Créditos') + parrafoXml('Prosa que nunca termina en otro encabezado');
   assert.equal(localizarBloqueProsaTrasEncabezado(xml, 'Contratos de Créditos'), null);
+});
+
+test('localizarBloqueProsaTrasEncabezado no confunde una mención de pasada con el encabezado real', () => {
+  /* Antes de exigir `esEncabezadoOoxml` también en el párrafo de INICIO (no solo en el de
+     cierre), un párrafo de prosa normal que solo mencionara el título —una referencia en la
+     introducción, sin ningún prefijo de numeración ni estilo de encabezado— se tomaba por el
+     encabezado real, y todo lo que viniera después (incluida la propia "A. Contratos de
+     Créditos" y su contenido real) quedaba DENTRO del "bloque de prosa", listo para ser
+     sobrescrito por error. */
+  const xml = [
+    parrafoXml('Como se explica en el apartado de Contratos de Créditos más adelante, la compañía detalla sus obligaciones.'),
+    parrafoXml('A.    Contratos de Créditos'),
+    parrafoXml('Síntesis del contrato real.'),
+    parrafoXml('B.    Siguiente apartado'),
+  ].join('');
+
+  const bloque = localizarBloqueProsaTrasEncabezado(xml, 'Contratos de Créditos');
+  assert.ok(bloque);
+  const dentro = xml.slice(bloque.inicio, bloque.fin);
+  assert.match(dentro, /Síntesis del contrato real/);
+  assert.doesNotMatch(dentro, /se explica/, 'la mención de pasada no debe quedar como "encabezado de inicio"');
+  assert.doesNotMatch(dentro, /A\.\s+Contratos de Créditos/);
+  assert.doesNotMatch(dentro, /Siguiente apartado/);
+});
+
+test('localizarBloqueProsaTrasEncabezado admite un matcher {etiqueta,test} por FORMA, no solo un string literal', () => {
+  /* Mismo mecanismo que `coincideTitulo`/`localizarHitos` ya usan para los sinónimos de
+     III.C (Importaciones/Exportaciones, etc.): una plantilla de cliente puede redactar el
+     encabezado en singular ("Contrato de Crédito") en vez de en plural, y un `includes` sobre
+     el string literal 'Contratos de Créditos' no lo encontraría. */
+  const matcherPorForma = {
+    etiqueta: 'Contratos de Créditos',
+    test: (clave) => clave.includes('contrat') && clave.includes('credit'),
+  };
+  const xml = parrafoXml('A.    Contrato de Crédito') // singular
+    + parrafoXml('Síntesis del contrato real.')
+    + parrafoXml('B.    Siguiente apartado');
+
+  const bloque = localizarBloqueProsaTrasEncabezado(xml, matcherPorForma);
+  assert.ok(bloque);
+  const dentro = xml.slice(bloque.inicio, bloque.fin);
+  assert.match(dentro, /Síntesis del contrato real/);
+  assert.doesNotMatch(dentro, /Siguiente apartado/);
 });
 
 test('parrafosOoxmlDesdeHtml convierte cada <p> en un párrafo y <strong> en negrita', () => {
@@ -4853,6 +4896,39 @@ test('actualizarTablasOperacionesOoxml borra la tabla de préstamo si el estudio
   assert.ok(salida.includes('Prosa que sigue.'), 'no debe borrar lo que sigue en el documento');
 });
 
+/* ══════ bloquesSinSolape ══════ */
+
+test('bloquesSinSolape descarta el candidato anidado (mismo fin, inicio posterior) y se queda con el ancho', () => {
+  const ancho = { inicio: 0, fin: 100 };
+  const anidado = { inicio: 20, fin: 100 }; // mismo fin, empieza después: va DENTRO del ancho
+  assert.deepStrictEqual(bloquesSinSolape([anidado, ancho]), [ancho], 'el orden de entrada no debe importar');
+});
+
+test('bloquesSinSolape no pasa de largo un bloque sin solape real', () => {
+  const a = { inicio: 0, fin: 10 };
+  const b = { inicio: 10, fin: 20 }; // empieza justo donde termina el anterior: no se solapan
+  assert.deepStrictEqual(bloquesSinSolape([a, b]), [a, b]);
+});
+
+test('bloquesSinSolape se queda con el más ANCHO del grupo aunque sea el que empieza DESPUÉS', () => {
+  /* Antes de comparar explícito por ancho, la función solo conservaba el primero por
+     `inicio` ascendente — correcto por casualidad mientras los únicos candidatos solapados
+     que producía el resto del archivo compartían el mismo `fin` (el ancho SIEMPRE empieza
+     antes en ese caso). Dos candidatos que se solapen de verdad, sin ser uno anidado dentro
+     del otro, pueden tener al más ancho empezando después: ahí la versión vieja se quedaba
+     con el angosto y lo documentado («el MÁS ANCHO de cada grupo») dejaba de cumplirse. */
+  const angostoPrimero = { inicio: 0, fin: 10 };
+  const anchoSegundo = { inicio: 5, fin: 50 };
+  assert.deepStrictEqual(bloquesSinSolape([angostoPrimero, anchoSegundo]), [anchoSegundo]);
+});
+
+test('bloquesSinSolape resuelve una cadena de solapes quedándose con el más ancho de todo el grupo', () => {
+  const a = { inicio: 0, fin: 10 };
+  const b = { inicio: 5, fin: 20 }; // el más ancho de los tres
+  const c = { inicio: 15, fin: 18 };
+  assert.deepStrictEqual(bloquesSinSolape([a, b, c]), [b]);
+});
+
 /* ─────────────────────────────────────────────────────────────────────────────
    Fase 5 de los estudios tipo préstamo (ruta de plantilla subida): Tabla 5/17 (método),
    Tabla 6/20 (rango intercuartil) y su Conclusión. Verificado contra el informe real de
@@ -5060,6 +5136,23 @@ test('préstamo: la síntesis de cada contrato se inserta en "A. Contratos de Cr
   assert.ok(texto.includes('hará exigible de inmediato el total de la obligación'));
   assert.ok(texto.includes('1.    Total, Activos'), 'el sub-encabezado de B no se toca');
   assert.ok(texto.includes('A continuación, se pueden encontrar los activos'));
+});
+
+test('préstamo: "Contrato de Crédito" en SINGULAR también se reconoce como el encabezado de la sección', () => {
+  /* `actualizarTablasOperacionesOoxml` busca el encabezado por FORMA (singular/plural), no
+     por el string literal exacto 'Contratos de Créditos' — una plantilla de cliente que lo
+     redacte en singular no debe quedar sin su síntesis solo por eso. */
+  const xml = '<w:p><w:t>A.    Contrato de Crédito</w:t></w:p>'
+    + '<w:p><w:t>[Pendiente de síntesis.]</w:t></w:p>'
+    + '<w:p><w:t>B.    Principales Activos</w:t></w:p>';
+  const estudio = {
+    ...ESTUDIO_PRESTAMO_DOCX,
+    sintesisContratos: [{ vinculado: 'Inversiones San Jeronimo SpA', texto: 'Síntesis del contrato real.' }],
+  };
+  const salida = actualizarTablasOperacionesOoxml(xml, estudio, []);
+  const texto = textoPlanoOoxml(salida);
+  assert.ok(texto.includes('Síntesis del contrato real.'));
+  assert.ok(!texto.includes('Pendiente de síntesis'));
 });
 
 test('préstamo: una tabla embebida dentro de "Contratos de Créditos" sobrevive a la sustitución (caso real ALCIAUTOS 2025)', () => {

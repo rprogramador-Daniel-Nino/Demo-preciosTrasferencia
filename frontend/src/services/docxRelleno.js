@@ -1767,7 +1767,16 @@ export function bloquesSinSolape(bloques) {
   const sinSolape = [];
   for (const b of ordenados) {
     const anterior = sinSolape[sinSolape.length - 1];
-    if (anterior && b.inicio < anterior.fin) continue;
+    if (anterior && b.inicio < anterior.fin) {
+      /* Se solapa con el último que quedó: entre los dos, el MÁS ANCHO —el que de verdad
+         documenta este función—. En el caso de hoy (candidato anidado, mismo `fin`, `inicio`
+         posterior) el que viene primero al ordenar por `inicio` YA es el más ancho, así que
+         un simple `continue` bastaba; pero comparar explícito en vez de asumirlo deja la
+         función correcta también para un futuro par de candidatos genuinamente distintos
+         (no anidados) donde el que empieza después termine siendo el más ancho de los dos. */
+      if (b.fin - b.inicio > anterior.fin - anterior.inicio) sinSolape[sinSolape.length - 1] = b;
+      continue;
+    }
     sinSolape.push(b);
   }
   return sinSolape;
@@ -2001,6 +2010,19 @@ function numPrDeParrafo(parrafo) {
  * párrafos dentro de una tabla no cuentan como encabezado ni se tocan (`tramosDeTabla`),
  * para no cortar una tabla a mitad de celda.
  *
+ * `tituloInicio` admite las mismas tres formas que `titulos` en `localizarHitos`/
+ * `coincideTitulo` —un string, un arreglo de sinónimos fijos, o `{etiqueta,test}` para una
+ * variante de FORMA (singular/plural, orden de palabras)—, no solo el string literal que
+ * tenía antes: el encabezado de inicio también se redacta distinto entre plantillas de
+ * cliente, igual que el de cierre, y `coincideTitulo` es el mismo mecanismo que ya cubre
+ * esa variación en `localizarHitos`.
+ *
+ * El párrafo de inicio, además de la coincidencia de título, debe pasar `esEncabezadoOoxml`
+ * —igual que se exige para el de cierre, dos líneas más abajo—: sin esto, un párrafo de
+ * prosa cualquiera que solo MENCIONE el título de pasada (una referencia en la
+ * introducción, un ítem de índice sin `PAGEREF`) se confundía con el encabezado real, y
+ * todo lo que viniera después —posiblemente un capítulo entero— se tomaba por la sección.
+ *
  * @returns {{inicio:number, fin:number}|null}  `inicio` es justo DESPUÉS del párrafo del
  *          propio encabezado; `fin` es el inicio del siguiente encabezado. `null` si no se
  *          encuentra `tituloInicio`, o si tras él no aparece ningún encabezado posterior —
@@ -2009,8 +2031,7 @@ function numPrDeParrafo(parrafo) {
  */
 export function localizarBloqueProsaTrasEncabezado(xml, tituloInicio) {
   const texto = String(xml || '');
-  const claveInicio = claveTitulo(tituloInicio);
-  if (!claveInicio) return null;
+  if (!tituloInicio) return null;
   const tablas = tramosDeTabla(texto);
   const enTabla = (pos) => tablas.some(([a, b]) => pos >= a && pos < b);
 
@@ -2022,7 +2043,7 @@ export function localizarBloqueProsaTrasEncabezado(xml, tituloInicio) {
     if (enTabla(p.index) || p[0].includes('PAGEREF')) continue;
     const plano = textoPlanoOoxml(p[0]);
     if (inicio === null) {
-      if (claveTitulo(plano).includes(claveInicio)) {
+      if (coincideTitulo(tituloInicio, claveTitulo(plano)) && esEncabezadoOoxml(p[0], plano.trim())) {
         inicio = p.index + p[0].length;
         numPrInicio = numPrDeParrafo(p[0]);
       }
@@ -3271,16 +3292,10 @@ export function actualizarTablasOperacionesOoxml(xml, estudio, avisos) {
       ? '—' : Number(v).toFixed(3).replace('.', ',') + '%');
 
     doc.aplicar((xmlActual) => {
-      const bloques = [
+      const sinSolape = bloquesSinSolape([
         ...localizarBloquesTabla(xmlActual, 'Rango Intercuartil'),
         ...localizarBloquesTabla(xmlActual, 'Tabla de rangos'),
-      ].sort((a, b) => a.inicio - b.inicio);
-      const sinSolape = [];
-      for (const b of bloques) {
-        const anterior = sinSolape[sinSolape.length - 1];
-        if (anterior && b.inicio < anterior.fin) continue;
-        sinSolape.push(b);
-      }
+      ]);
       if (!sinSolape.length) {
         if (Array.isArray(avisos)) avisos.push('Rango Intercuartil');
         return xmlActual;
@@ -3446,7 +3461,17 @@ export function actualizarTablasOperacionesOoxml(xml, estudio, avisos) {
        ofrecer. Las tablas que el tramo ya traiga tampoco se tocan nunca: no se sabe qué cifra
        depende de ellas en el resto del documento. */
     doc.aplicar((xmlActual) => {
-      const bloque = localizarBloqueProsaTrasEncabezado(xmlActual, 'Contratos de Créditos');
+      /* Por FORMA (singular/plural), no por lista de frases por cliente: los tres informes
+         reales que se abrieron para esta sección (AUTOLAND, ALCIAUTOS, SUMA MÓVIL) traían
+         todos la misma redacción exacta «Contratos de Créditos», pero no hay garantía de que
+         el próximo cliente la escriba igual — "Contrato de Crédito" en singular no calzaría
+         con un `includes` sobre el literal exacto. Mismo criterio que ya usan los sinónimos
+         de `actualizarApartadoSectorialOoxml` (p. ej. Importaciones/Exportaciones). */
+      const TITULO_CONTRATOS_CREDITOS = {
+        etiqueta: 'Contratos de Créditos',
+        test: (clave) => clave.includes('contrat') && clave.includes('credit'),
+      };
+      const bloque = localizarBloqueProsaTrasEncabezado(xmlActual, TITULO_CONTRATOS_CREDITOS);
       if (!bloque) {
         if (Array.isArray(avisos)) avisos.push('Contratos de Créditos');
         return xmlActual;
@@ -3492,18 +3517,15 @@ export function actualizarTablasOperacionesOoxml(xml, estudio, avisos) {
        («RANGO INTERCUARTIL» como encabezado de columna). La segunda es un candidato
        anidado dentro del primero —mismo `fin`, `inicio` posterior—; sin descartarlo se
        sustituiría la misma tabla dos veces con offsets que la segunda vuelta ya no tiene
-       vigentes. Se recorren de menor a mayor `inicio` y se descarta el que empiece dentro
-       del bloque ya aceptado, quedándose con el más ancho de cada grupo. */
-    const bloques = [
+       vigentes. `bloquesSinSolape` es el mismo deduplicador que ya usan Tabla 18/19 y el
+       bloque de Rango Intercuartil/Tabla de rangos del estudio de préstamo, arriba —antes
+       cada uno tenía su propia copia de este mismo bucle; un arreglo futuro al criterio de
+       deduplicación (como el que ya tuvo que aplicarse una vez, el 2026-12-05) solo hay que
+       tocarlo aquí. */
+    const sinSolape = bloquesSinSolape([
       ...localizarBloquesTabla(xmlActual, 'Rango Intercuartil'),
       ...localizarBloquesTabla(xmlActual, 'Tabla de rangos'),
-    ].sort((a, b) => a.inicio - b.inicio);
-    const sinSolape = [];
-    for (const b of bloques) {
-      const anterior = sinSolape[sinSolape.length - 1];
-      if (anterior && b.inicio < anterior.fin) continue;
-      sinSolape.push(b);
-    }
+    ]);
 
     if (!sinSolape.length) {
       if (Array.isArray(avisos)) avisos.push('Rango Intercuartil');

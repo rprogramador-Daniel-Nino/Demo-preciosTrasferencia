@@ -19,6 +19,12 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
   const [extractionMsg, setExtractionMsg] = useState('');
   const [accionistasMsg, setAccionistasMsg] = useState('');
   const [contratoMsg, setContratoMsg] = useState('');
+  /* Separado de `contratoMsg`: el texto de éxito interpola `file.name` tal cual lo escribió
+     quien subió el archivo, y decidir el color/ícono con un `.includes('⚠')` sobre ESE
+     string se equivoca si el analista nombra el archivo, por ejemplo, "contrato⚠final.pdf"
+     — un caso de verdad, no hipotético, mientras el input acepte cualquier nombre. El
+     estado de la tarjeta (éxito/advertencia) se decide aparte, nunca esculcando el mensaje. */
+  const [contratoEstado, setContratoEstado] = useState(null); // 'exito' | 'advertencia' | null
 
   /* El certificado cargado en este estudio tiene prioridad; sin él, se hereda la
      composición accionaria del informe del año anterior o de la plantilla del cliente (ver resolverComposicionAccionaria). */
@@ -137,6 +143,7 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
   const handleContratoUpload = async (file) => {
     if (!file) return;
     setLoadingContrato(true);
+    setContratoEstado(null);
     setContratoMsg('🤖 Leyendo contrato de crédito con Gemini Vision OCR…');
     try {
       const base64Data = await leerArchivoBase64(file);
@@ -147,6 +154,7 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
       const data = response.data || {};
       registrarUsoIA('Carga de Contrato de Crédito', data._uso);
       if (!data.sintesis) {
+        setContratoEstado('advertencia');
         setContratoMsg('⚠ No se encontró una síntesis en este contrato. Revíselo o cárguelo de nuevo.');
         return;
       }
@@ -163,9 +171,11 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
         texto: data.sintesis,
       };
       updateStudy({ sintesisContratos: [...actuales, nuevaEntrada] });
+      setContratoEstado('exito');
       setContratoMsg(`✅ Contrato "${file.name}" leído y agregado (${actuales.length + 1} en total).`);
     } catch (err) {
       console.error('Error al extraer el contrato:', err);
+      setContratoEstado('advertencia');
       setContratoMsg('⚠ No se pudo leer el contrato automáticamente. Intente de nuevo.');
     } finally {
       setLoadingContrato(false);
@@ -417,7 +427,7 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
           {/* Carga de RUT */}
           <div className="space-y-2">
             <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">Cargar RUT (PDF/Imagen)</span>
-            <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] transition-colors relative cursor-pointer">
+            <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] focus-within:border-[#0FA3A1] focus-within:ring-2 focus-within:ring-[#0FA3A1]/30 transition-colors relative cursor-pointer">
               <input
                 type="file"
                 accept="application/pdf,image/*"
@@ -441,7 +451,7 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
           {/* Carga de Cámara de Comercio */}
           <div className="space-y-2">
             <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">Cargar Cámara de Comercio (PDF/Imagen)</span>
-            <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] transition-colors relative cursor-pointer">
+            <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] focus-within:border-[#0FA3A1] focus-within:ring-2 focus-within:ring-[#0FA3A1]/30 transition-colors relative cursor-pointer">
               <input
                 type="file"
                 accept="application/pdf,image/*"
@@ -468,7 +478,7 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
               <Users className="w-4 h-4 text-[#0FA3A1]" />
               Certificado Composición Accionaria (PDF/Imagen)
             </span>
-            <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30">
+            <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] focus-within:border-[#0FA3A1] focus-within:ring-2 focus-within:ring-[#0FA3A1]/30 transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30">
               <input
                 type="file"
                 accept="application/pdf,image/*"
@@ -518,7 +528,7 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
                 <FileText className="w-4 h-4 text-[#0FA3A1]" />
                 Contrato de Crédito / Mutuo (PDF/Imagen)
               </span>
-              <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30">
+              <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] focus-within:border-[#0FA3A1] focus-within:ring-2 focus-within:ring-[#0FA3A1]/30 transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30">
                 <input
                   type="file"
                   accept="application/pdf,image/*"
@@ -545,11 +555,11 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
                 )}
               </div>
               {contratoMsg && (
-                <div className={`text-[11px] font-medium p-2 rounded-lg flex items-start gap-1.5 leading-relaxed ${contratoMsg.includes('⚠')
+                <div className={`text-[11px] font-medium p-2 rounded-lg flex items-start gap-1.5 leading-relaxed ${contratoEstado === 'advertencia'
                   ? 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50'
                   : 'text-[#0FA3A1] bg-[#0FA3A1]/10'
                   }`}>
-                  {contratoMsg.includes('⚠')
+                  {contratoEstado === 'advertencia'
                     ? <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />
                     : <FileCheck className="w-3.5 h-3.5 mt-px shrink-0" />}
                   <span>{contratoMsg}</span>
@@ -566,7 +576,7 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
                       <button
                         type="button"
                         onClick={() => quitarContrato(i)}
-                        className="text-zinc-400 hover:text-rose-600 shrink-0"
+                        className="text-zinc-400 hover:text-rose-600 shrink-0 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/50 rounded"
                         title="Quitar este contrato"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

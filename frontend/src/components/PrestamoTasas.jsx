@@ -75,6 +75,15 @@ function useAutocompletarSerieDiaria({
   const [mensaje, setMensaje] = useState('');
   const [fechasRecargando, setFechasRecargando] = useState(() => new Set());
 
+  /* Para `recargarFecha` (botón "Traer de la base de datos") más abajo: a diferencia del
+     efecto automático de arriba, que ya se protege con su propio `cancelado` por venir
+     dentro de un `useEffect`, este es un handler imperativo de clic — si el analista
+     navega a otro paso del wizard (o cierra este estudio) mientras la consulta a Firestore
+     sigue en vuelo, su `then`/`finally` no debe seguir llamando `setState` ni `guardarTasas`
+     sobre un componente ya desmontado. */
+  const montadoRef = useRef(true);
+  useEffect(() => () => { montadoRef.current = false; }, []);
+
   /* Firma de qué tan llena/bloqueada está ESTA serie en cada fecha — no solo qué fechas hay
      (`fechas.join('|')`, el otro dependency de abajo): si el analista borra un valor
      (`handleCambiarValor` ya no lo deja marcado `editadoManualmente` al dejarlo vacío — ver
@@ -137,6 +146,7 @@ function useAutocompletarSerieDiaria({
     setFechasRecargando((actual) => new Set(actual).add(fecha));
     try {
       const serie = await lector();
+      if (!montadoRef.current) return;
       if (!serie?.datos) {
         setMensaje('⚠ Todavía no hay datos en la base de datos — escríbala a mano.');
         return;
@@ -161,13 +171,15 @@ function useAutocompletarSerieDiaria({
       setMensaje('');
     } catch (err) {
       console.error(`No se pudo traer la serie "${claveSerie}" en Firestore:`, err);
-      setMensaje('⚠ No se pudo traer el valor automáticamente — inténtelo de nuevo.');
+      if (montadoRef.current) setMensaje('⚠ No se pudo traer el valor automáticamente — inténtelo de nuevo.');
     } finally {
-      setFechasRecargando((actual) => {
-        const siguiente = new Set(actual);
-        siguiente.delete(fecha);
-        return siguiente;
-      });
+      if (montadoRef.current) {
+        setFechasRecargando((actual) => {
+          const siguiente = new Set(actual);
+          siguiente.delete(fecha);
+          return siguiente;
+        });
+      }
     }
   };
 
@@ -193,6 +205,10 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
      llama, sin esperar al próximo render. */
   const tasasRef = useRef(tasas);
   tasasRef.current = tasas;
+  /* Mismo guard que `montadoRef` de `useAutocompletarSerieDiaria`, para `recargarRiesgoPais`
+     más abajo (también un handler de clic, no un `useEffect` con su propio `cancelado`). */
+  const montadoRef = useRef(true);
+  useEffect(() => () => { montadoRef.current = false; }, []);
   const fechas = fechasPactoUnicas(study);
   const { ok: completo, faltantes: faltantesTasas } = prestamoTasasCompleto(study);
   const direccion = direccionPrestamoEstudio(study);
@@ -341,6 +357,7 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
     setCargandoRiesgoPais(true);
     try {
       const datos = await leerRiesgoPaisColombiaDamodaran();
+      if (!montadoRef.current) return;
       if (datos && typeof datos.crp === 'number') {
         guardarTasas({
           ...tasasRef.current,
@@ -357,9 +374,9 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
       }
     } catch (err) {
       console.error('No se pudo traer el Riesgo País de Damodaran en Firestore:', err);
-      setMensajeRiesgoPais('⚠ No se pudo traer el valor automáticamente — inténtelo de nuevo.');
+      if (montadoRef.current) setMensajeRiesgoPais('⚠ No se pudo traer el valor automáticamente — inténtelo de nuevo.');
     } finally {
-      setCargandoRiesgoPais(false);
+      if (montadoRef.current) setCargandoRiesgoPais(false);
     }
   };
 
@@ -443,8 +460,13 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
 
       <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-2">
         <div className="flex flex-col">
-          <label className="text-xs font-semibold text-zinc-500 mb-1.5">
+          <label className="text-xs font-semibold text-zinc-500 mb-1.5 flex items-center gap-1">
             Riesgo País Colombia (%) — un solo valor para todo el estudio
+            {tasas.riesgoPais?.valor != null && (
+              tasas.riesgoPais?.confiable
+                ? <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
+                : <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />
+            )}
           </label>
           <div className="flex items-center gap-2 w-48">
             <input
@@ -461,7 +483,7 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
                 onClick={recargarRiesgoPais}
                 disabled={cargandoRiesgoPais}
                 title="Traer de la base de datos"
-                className="shrink-0 p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-[#0FA3A1] hover:border-[#0FA3A1] disabled:opacity-50 transition-colors"
+                className="shrink-0 p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-[#0FA3A1] hover:border-[#0FA3A1] disabled:opacity-50 disabled:cursor-wait transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${cargandoRiesgoPais ? 'animate-spin' : ''}`} />
               </button>
@@ -496,7 +518,7 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
             type="button"
             onClick={handleBuscarConIA}
             disabled={buscando || !fechas.length || !seriesPorBuscar.length}
-            className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0c8d8b] disabled:opacity-50 text-white text-xs font-semibold px-4 py-2.5 rounded-lg transition-colors shrink-0"
+            className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0B7C7A] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold px-4 py-2.5 rounded-lg transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
           >
             {buscando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
             Buscar con IA
@@ -565,7 +587,7 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
                             onClick={() => recargarPorClave[clave](fecha)}
                             disabled={recargandoPorClave[clave](fecha)}
                             title="Traer de la base de datos"
-                            className="shrink-0 p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-[#0FA3A1] hover:border-[#0FA3A1] disabled:opacity-50 transition-colors"
+                            className="shrink-0 p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-[#0FA3A1] hover:border-[#0FA3A1] disabled:opacity-50 disabled:cursor-wait transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
                           >
                             <RefreshCw className={`w-3 h-3 ${recargandoPorClave[clave](fecha) ? 'animate-spin' : ''}`} />
                           </button>

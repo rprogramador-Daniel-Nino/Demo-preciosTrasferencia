@@ -11,6 +11,7 @@ const path = require('path');
 const {
   debeCaerAGemini, aPeticionGemini, aRespuestaAnthropic, PROVEEDOR_GEMINI, CABECERA_PROVEEDOR,
 } = require('./functions/fallbackGemini');
+const { extraerJSON } = require('./functions/extraerJSON');
 const { peticionDeOrigenPermitido } = require('./functions/origenesPermitidos');
 const { crearLimitadorPorIp, ipDeLaPeticion } = require('./functions/limitadorTasa');
 const { peticionAutenticada } = require('./functions/verificarSesion');
@@ -248,9 +249,11 @@ const handlerExtraerRut = async (req, res) => {
     if (!archivo_base64) {
       return res.status(400).json({ error: 'Falta archivo_base64.' });
     }
-    const mimeType = (tipo || '').includes('pdf')
-      ? 'application/pdf'
-      : ((tipo || '').includes('png') ? 'image/png' : 'image/jpeg');
+    /* `tipo` ya es el MIME real (`file.type`) — ver el mismo comentario en
+       `functions/index.js`. */
+    const mimeType = /^(?:image\/|application\/pdf)/i.test(tipo || '')
+      ? tipo
+      : ((tipo || '').includes('pdf') ? 'application/pdf' : 'image/jpeg');
 
     const promptText = "Extrae la información de este RUT colombiano (DIAN) en formato JSON estricto con las siguientes llaves:\n"
       + "- nit: string con dígito de verificación (ej: '900123456-7')\n"
@@ -288,8 +291,9 @@ const handlerExtraerRut = async (req, res) => {
       ? cand.content.parts.map(p => p.text || '').join('')
       : '';
     if (upstream.ok && texto) {
-      const cleanJsonStr = texto.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      const parsed = JSON.parse(cleanJsonStr);
+      /* `extraerJSON`, no `.replace(fences).trim()` + `JSON.parse` a secas: ver el mismo
+         comentario en `functions/index.js`. */
+      const parsed = extraerJSON(texto);
       return res.json({
         ...parsed,
         /* Namespaced para no chocar con los campos reales extraídos del RUT. Misma
@@ -327,9 +331,11 @@ const handlerExtraerCamara = async (req, res) => {
     if (!archivo_base64) {
       return res.status(400).json({ error: 'Falta archivo_base64.' });
     }
-    const mimeType = (tipo || '').includes('pdf')
-      ? 'application/pdf'
-      : ((tipo || '').includes('png') ? 'image/png' : 'image/jpeg');
+    /* `tipo` ya es el MIME real (`file.type`) — ver el mismo comentario en
+       `functions/index.js`. */
+    const mimeType = /^(?:image\/|application\/pdf)/i.test(tipo || '')
+      ? tipo
+      : ((tipo || '').includes('pdf') ? 'application/pdf' : 'image/jpeg');
 
     const promptText = "Extrae la información de este Certificado de Existencia y Representación Legal (Cámara de Comercio de Colombia) en formato JSON estricto con las siguientes llaves:\n"
       + "- razon_social: string con la razón social o denominación social completa\n"
@@ -366,8 +372,9 @@ const handlerExtraerCamara = async (req, res) => {
       ? cand.content.parts.map(p => p.text || '').join('')
       : '';
     if (upstream.ok && texto) {
-      const cleanJsonStr = texto.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      const parsed = JSON.parse(cleanJsonStr);
+      /* `extraerJSON`, no `.replace(fences).trim()` + `JSON.parse` a secas: ver el mismo
+         comentario en `functions/index.js`. */
+      const parsed = extraerJSON(texto);
       return res.json({
         ...parsed,
         _uso: {
@@ -405,9 +412,11 @@ const handlerExtraerEeff = async (req, res) => {
     if (!archivo_base64) {
       return res.status(400).json({ error: 'Falta archivo_base64.' });
     }
-    const mimeType = (tipo || '').includes('pdf')
-      ? 'application/pdf'
-      : ((tipo || '').includes('png') ? 'image/png' : 'image/jpeg');
+    /* `tipo` ya es el MIME real (`file.type`) — ver el mismo comentario en
+       `functions/index.js`. */
+    const mimeType = /^(?:image\/|application\/pdf)/i.test(tipo || '')
+      ? tipo
+      : ((tipo || '').includes('pdf') ? 'application/pdf' : 'image/jpeg');
 
     const promptText = "Extrae la información de la nota de partes relacionadas/vinculados económicos de estos Estados Financieros en formato JSON estricto con las siguientes llaves:\n"
       + "- es_separado: boolean — true si los estados financieros son SEPARADOS/INDIVIDUALES, false si son CONSOLIDADOS (revisa el título del estado o el dictamen del revisor fiscal), null si no se puede determinar\n"
@@ -444,8 +453,9 @@ const handlerExtraerEeff = async (req, res) => {
       ? cand.content.parts.map(p => p.text || '').join('')
       : '';
     if (upstream.ok && texto) {
-      const cleanJsonStr = texto.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      const parsed = JSON.parse(cleanJsonStr);
+      /* `extraerJSON`, no `.replace(fences).trim()` + `JSON.parse` a secas: ver el mismo
+         comentario en `functions/index.js`. */
+      const parsed = extraerJSON(texto);
       return res.json({
         ...parsed,
         _uso: {
@@ -484,9 +494,11 @@ const handlerExtraerContrato = async (req, res) => {
     if (!archivo_base64) {
       return res.status(400).json({ error: 'Falta archivo_base64.' });
     }
-    const mimeType = (tipo || '').includes('pdf')
-      ? 'application/pdf'
-      : ((tipo || '').includes('png') ? 'image/png' : 'image/jpeg');
+    /* `tipo` ya es el MIME real (`file.type`) — ver el mismo comentario en
+       `functions/index.js`. */
+    const mimeType = /^(?:image\/|application\/pdf)/i.test(tipo || '')
+      ? tipo
+      : ((tipo || '').includes('pdf') ? 'application/pdf' : 'image/jpeg');
 
     const promptText = "Lee este contrato de crédito/mutuo entre vinculados económicos — puede cubrir UN SOLO desembolso o VARIOS en fechas distintas bajo el mismo pagaré/contrato marco — y devuelve un objeto JSON estricto con las siguientes llaves:\n"
       + "- vinculado: string con el nombre de la contraparte del contribuyente en el contrato (el otro vinculado), null si no se identifica\n"
@@ -529,8 +541,9 @@ const handlerExtraerContrato = async (req, res) => {
       ? cand.content.parts.map(p => p.text || '').join('')
       : '';
     if (upstream.ok && texto) {
-      const cleanJsonStr = texto.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      const parsed = JSON.parse(cleanJsonStr);
+      /* `extraerJSON`, no `.replace(fences).trim()` + `JSON.parse` a secas: ver el mismo
+         comentario en `functions/index.js`. */
+      const parsed = extraerJSON(texto);
       return res.json({
         ...parsed,
         _uso: {

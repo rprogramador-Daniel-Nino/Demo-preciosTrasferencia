@@ -19,6 +19,7 @@ const { onSchedule } = require('firebase-functions/v2/scheduler');
 const {
   debeCaerAGemini, aPeticionGemini, aRespuestaAnthropic, PROVEEDOR_GEMINI, CABECERA_PROVEEDOR,
 } = require('./fallbackGemini');
+const { extraerJSON } = require('./extraerJSON');
 const { peticionDeOrigenPermitido } = require('./origenesPermitidos');
 const { crearLimitadorPorIp, ipDeLaPeticion } = require('./limitadorTasa');
 const { peticionAutenticada } = require('./verificarSesion');
@@ -249,9 +250,17 @@ exports.extraerRut = onRequest(
         return;
       }
 
-      const mimeType = (tipo || '').includes('pdf')
-        ? 'application/pdf'
-        : ((tipo || '').includes('png') ? 'image/png' : 'image/jpeg');
+      /* El `tipo` que manda el navegador YA es el MIME real del archivo (`file.type` de la
+         File API) — HEIC/WEBP incluidos, que Gemini Vision sí acepta. Antes se descartaba
+         ese dato y se reducía a solo 3 valores fijos, así que una foto de celular (iOS
+         suele mandar `image/heic`, a veces vacío) se mandaba a Gemini etiquetada como
+         `image/jpeg` sobre bytes que no lo eran, y la lectura fallaba sin ningún síntoma
+         distinguible de un OCR genuino mal leído. Se usa tal cual cuando ya es un MIME de
+         imagen o PDF reconocible; el heurístico de antes queda solo para el caso raro en que
+         no lo sea (o venga vacío). */
+      const mimeType = /^(?:image\/|application\/pdf)/i.test(tipo || '')
+        ? tipo
+        : ((tipo || '').includes('pdf') ? 'application/pdf' : 'image/jpeg');
 
       const promptText = "Extrae la información de este RUT colombiano (DIAN) en formato JSON estricto con las siguientes llaves:\n"
         + "- nit: string con dígito de verificación (ej: '900123456-7')\n"
@@ -289,8 +298,11 @@ exports.extraerRut = onRequest(
         ? cand.content.parts.map(p => p.text || '').join('')
         : '';
       if (upstream.ok && texto) {
-        const cleanJsonStr = texto.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-        const parsed = JSON.parse(cleanJsonStr);
+        /* `extraerJSON` (no un `.replace(fences).trim()` + `JSON.parse` a secas): escanea
+           llaves balanceadas, así que una frase colgada antes o después del objeto —algo que
+           Gemini hace con cierta frecuencia— no tira la extracción entera a un 502 (CLAUDE.md,
+           «Respuestas de IA»). */
+        const parsed = extraerJSON(texto);
         res.json({
           ...parsed,
           /* Namespaced para no chocar con los campos reales extraídos del RUT. Misma
@@ -338,9 +350,17 @@ exports.extraerCamara = onRequest(
         return;
       }
 
-      const mimeType = (tipo || '').includes('pdf')
-        ? 'application/pdf'
-        : ((tipo || '').includes('png') ? 'image/png' : 'image/jpeg');
+      /* El `tipo` que manda el navegador YA es el MIME real del archivo (`file.type` de la
+         File API) — HEIC/WEBP incluidos, que Gemini Vision sí acepta. Antes se descartaba
+         ese dato y se reducía a solo 3 valores fijos, así que una foto de celular (iOS
+         suele mandar `image/heic`, a veces vacío) se mandaba a Gemini etiquetada como
+         `image/jpeg` sobre bytes que no lo eran, y la lectura fallaba sin ningún síntoma
+         distinguible de un OCR genuino mal leído. Se usa tal cual cuando ya es un MIME de
+         imagen o PDF reconocible; el heurístico de antes queda solo para el caso raro en que
+         no lo sea (o venga vacío). */
+      const mimeType = /^(?:image\/|application\/pdf)/i.test(tipo || '')
+        ? tipo
+        : ((tipo || '').includes('pdf') ? 'application/pdf' : 'image/jpeg');
 
       const promptText = "Extrae la información de este Certificado de Existencia y Representación Legal (Cámara de Comercio de Colombia) en formato JSON estricto con las siguientes llaves:\n"
         + "- razon_social: string con la razón social o denominación social completa\n"
@@ -377,8 +397,11 @@ exports.extraerCamara = onRequest(
         ? cand.content.parts.map(p => p.text || '').join('')
         : '';
       if (upstream.ok && texto) {
-        const cleanJsonStr = texto.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-        const parsed = JSON.parse(cleanJsonStr);
+        /* `extraerJSON` (no un `.replace(fences).trim()` + `JSON.parse` a secas): escanea
+           llaves balanceadas, así que una frase colgada antes o después del objeto —algo que
+           Gemini hace con cierta frecuencia— no tira la extracción entera a un 502 (CLAUDE.md,
+           «Respuestas de IA»). */
+        const parsed = extraerJSON(texto);
         res.json({
           ...parsed,
           _uso: {
@@ -426,9 +449,17 @@ exports.extraerEeff = onRequest(
         return;
       }
 
-      const mimeType = (tipo || '').includes('pdf')
-        ? 'application/pdf'
-        : ((tipo || '').includes('png') ? 'image/png' : 'image/jpeg');
+      /* El `tipo` que manda el navegador YA es el MIME real del archivo (`file.type` de la
+         File API) — HEIC/WEBP incluidos, que Gemini Vision sí acepta. Antes se descartaba
+         ese dato y se reducía a solo 3 valores fijos, así que una foto de celular (iOS
+         suele mandar `image/heic`, a veces vacío) se mandaba a Gemini etiquetada como
+         `image/jpeg` sobre bytes que no lo eran, y la lectura fallaba sin ningún síntoma
+         distinguible de un OCR genuino mal leído. Se usa tal cual cuando ya es un MIME de
+         imagen o PDF reconocible; el heurístico de antes queda solo para el caso raro en que
+         no lo sea (o venga vacío). */
+      const mimeType = /^(?:image\/|application\/pdf)/i.test(tipo || '')
+        ? tipo
+        : ((tipo || '').includes('pdf') ? 'application/pdf' : 'image/jpeg');
 
       const promptText = "Extrae la información de la nota de partes relacionadas/vinculados económicos de estos Estados Financieros en formato JSON estricto con las siguientes llaves:\n"
         + "- es_separado: boolean — true si los estados financieros son SEPARADOS/INDIVIDUALES, false si son CONSOLIDADOS (revisa el título del estado o el dictamen del revisor fiscal), null si no se puede determinar\n"
@@ -465,8 +496,11 @@ exports.extraerEeff = onRequest(
         ? cand.content.parts.map(p => p.text || '').join('')
         : '';
       if (upstream.ok && texto) {
-        const cleanJsonStr = texto.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-        const parsed = JSON.parse(cleanJsonStr);
+        /* `extraerJSON` (no un `.replace(fences).trim()` + `JSON.parse` a secas): escanea
+           llaves balanceadas, así que una frase colgada antes o después del objeto —algo que
+           Gemini hace con cierta frecuencia— no tira la extracción entera a un 502 (CLAUDE.md,
+           «Respuestas de IA»). */
+        const parsed = extraerJSON(texto);
         res.json({
           ...parsed,
           _uso: {
@@ -515,9 +549,17 @@ exports.extraerContrato = onRequest(
         return;
       }
 
-      const mimeType = (tipo || '').includes('pdf')
-        ? 'application/pdf'
-        : ((tipo || '').includes('png') ? 'image/png' : 'image/jpeg');
+      /* El `tipo` que manda el navegador YA es el MIME real del archivo (`file.type` de la
+         File API) — HEIC/WEBP incluidos, que Gemini Vision sí acepta. Antes se descartaba
+         ese dato y se reducía a solo 3 valores fijos, así que una foto de celular (iOS
+         suele mandar `image/heic`, a veces vacío) se mandaba a Gemini etiquetada como
+         `image/jpeg` sobre bytes que no lo eran, y la lectura fallaba sin ningún síntoma
+         distinguible de un OCR genuino mal leído. Se usa tal cual cuando ya es un MIME de
+         imagen o PDF reconocible; el heurístico de antes queda solo para el caso raro en que
+         no lo sea (o venga vacío). */
+      const mimeType = /^(?:image\/|application\/pdf)/i.test(tipo || '')
+        ? tipo
+        : ((tipo || '').includes('pdf') ? 'application/pdf' : 'image/jpeg');
 
       const promptText = "Lee este contrato de crédito/mutuo entre vinculados económicos — puede cubrir UN SOLO desembolso o VARIOS en fechas distintas bajo el mismo pagaré/contrato marco — y devuelve un objeto JSON estricto con las siguientes llaves:\n"
         + "- vinculado: string con el nombre de la contraparte del contribuyente en el contrato (el otro vinculado), null si no se identifica\n"
@@ -560,8 +602,11 @@ exports.extraerContrato = onRequest(
         ? cand.content.parts.map(p => p.text || '').join('')
         : '';
       if (upstream.ok && texto) {
-        const cleanJsonStr = texto.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-        const parsed = JSON.parse(cleanJsonStr);
+        /* `extraerJSON` (no un `.replace(fences).trim()` + `JSON.parse` a secas): escanea
+           llaves balanceadas, así que una frase colgada antes o después del objeto —algo que
+           Gemini hace con cierta frecuencia— no tira la extracción entera a un 502 (CLAUDE.md,
+           «Respuestas de IA»). */
+        const parsed = extraerJSON(texto);
         res.json({
           ...parsed,
           _uso: {
