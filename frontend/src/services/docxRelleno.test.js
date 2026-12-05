@@ -4981,6 +4981,52 @@ test('préstamo: la Tabla 19 trae las TRES filas del trío cuando la plantilla o
     'una sola tabla final, no dos copias superpuestas');
 });
 
+test('préstamo: la Tabla 19 fusiona verticalmente Fecha, Moody\'s y Country Risk Premium por trío (pedido el 2026-12-05 sobre un informe real)', () => {
+  /* El usuario mostró un informe real donde esas tres columnas, idénticas en las 3 filas
+     (PRIME/SOFR/TMC) de una misma fecha de desembolso, aparecen fusionadas en una sola celda
+     que abarca el trío —visualmente más clara que repetir el mismo valor 3 veces—. Con DOS
+     fechas de desembolso distintas se verifica que la fusión se corta en el límite de cada
+     grupo y no se cuela a la fecha siguiente, aunque el Country Risk Premium del estudio sea
+     el mismo número en ambas (2,845%, un solo valor de `tasasPrestamo.riesgoPais` para todo
+     el estudio) — fusionarlo por VALOR en vez de por GRUPO uniría ahí dos fechas distintas. */
+  const estudio = {
+    ...ESTUDIO_PRESTAMO_DOCX,
+    prestamos: [
+      ...ESTUDIO_PRESTAMO_DOCX.prestamos,
+      {
+        otorga: 'Inversiones San Jeronimo SpA', recibe: 'Autoland SAS',
+        fechaPacto: '2022-07-07', tasaEA: '6% E.A.', valorDesembolsoMoneda: 1000000,
+      },
+    ],
+    tasasPrestamo: {
+      ...ESTUDIO_PRESTAMO_DOCX.tasasPrestamo,
+      porFecha: {
+        ...ESTUDIO_PRESTAMO_DOCX.tasasPrestamo.porFecha,
+        '2022-07-07': {
+          prime: { valor: 4.750 }, tmc: { valor: 7.500 }, sofr: { valor: 1.540 }, moodys: { valor: 4.060 },
+        },
+      },
+    },
+  };
+  const xml = '<w:p><w:t>Tabla 19. Análisis de las tasas de interés ajustadas</w:t></w:p>'
+    + '<w:tbl><w:tr><w:tc><w:p><w:t>vieja19</w:t></w:p></w:tc></w:tr></w:tbl>';
+  const salida = actualizarTablasOperacionesOoxml(xml, estudio, []);
+
+  // 2 fechas × 3 columnas fusionadas (Fecha, Moody's, Country Risk Premium) = 6 "restart".
+  assert.strictEqual((salida.match(/<w:vMerge w:val="restart"\/>/g) || []).length, 6);
+  // 2 fechas × 3 columnas × 2 filas de continuación (SOFR y TMC, dentro del mismo trío) = 12.
+  assert.strictEqual((salida.match(/<w:vMerge\/>/g) || []).length, 12);
+
+  const texto = textoPlanoOoxml(salida);
+  // Cada fecha aparece una sola vez (fusionada), no 3 (una por fila del trío).
+  assert.strictEqual((texto.match(/27\/10\/2020/g) || []).length, 1);
+  assert.strictEqual((texto.match(/07\/07\/2022/g) || []).length, 1);
+  // La columna de tasas NO se fusiona: cada etiqueta aparece una vez por fecha (2 en total).
+  assert.strictEqual((texto.match(/PRIME/g) || []).length, 2);
+  assert.strictEqual((texto.match(/SOFR/g) || []).length, 2);
+  assert.strictEqual((texto.match(/TASA MONETARIA COLOM/g) || []).length, 2);
+});
+
 test('préstamo: la síntesis de cada contrato se inserta en "A. Contratos de Créditos", un párrafo por desembolso', () => {
   /* `estudio.sintesisContratos` lo llena la Ingesta Inteligente de Documentos (OCR) del paso
      1 (Contribuyente): un elemento por contrato de mutuo cargado, con el texto ya redactado

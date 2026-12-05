@@ -290,8 +290,18 @@ function esProsaLarga(texto) {
   return t.length > MINIMO_TEXTO_JUSTIFICADO && /\s/.test(t.trim());
 }
 
-/** Genera el XML de una tabla limpia y estilizada en OOXML. */
-export function generarTablaOoxml(titulo, cabeceras, filas, fuente) {
+/** Genera el XML de una tabla limpia y estilizada en OOXML.
+ *
+ *  `fusion`, opcional: `{ columnas, grupos }` para fusionar verticalmente (`vMerge`) las
+ *  columnas dadas —pedido por el usuario el 2026-12-05 contra un informe real de referencia,
+ *  Tabla 19 "Análisis de las tasas de interés ajustadas": Fecha, Moody's y Country Risk
+ *  Premium se repiten idénticas en las 3 filas del mismo trío (PRIME/SOFR/TMC) de una misma
+ *  fecha de desembolso, y fusionarlas hace la tabla más legible. `grupos[i]` es la clave de
+ *  agrupación de la fila `i` de `filas` —filas consecutivas con la misma clave se fusionan—;
+ *  nunca se compara el VALOR de la celda entre filas, porque dos grupos distintos pueden
+ *  compartir por coincidencia el mismo Country Risk Premium y fusionarlos uniría filas de
+ *  fechas distintas. Solo afecta filas de datos, nunca el encabezado. */
+export function generarTablaOoxml(titulo, cabeceras, filas, fuente, fusion) {
   const colCount = cabeceras.length;
   /* Las columnas reparten el ancho de la tabla y tienen que sumarlo exacto: con tres
      columnas la división no da entero, así que la última absorbe el resto en vez de dejar
@@ -309,14 +319,24 @@ export function generarTablaOoxml(titulo, cabeceras, filas, fuente) {
   /* Un borde de la rejilla. `sz` va en octavos de punto: los 6 de la rejilla son el 1px del
      modelo y los 12 del contorno, sus 1,5px. */
   const borde = (lado, sz) => `<w:${lado} w:val="single" w:sz="${sz}" w:space="0" w:color="000000"/>`;
-  const celda = (texto, cabecera, i) =>
-    `<w:tc><w:tcPr><w:tcW w:w="${anchoDe(i)}" w:type="pct"/>`
-    + (cabecera ? `<w:shd w:val="clear" w:color="auto" w:fill="999999"/>` : '')
-    + `<w:vAlign w:val="center"/></w:tcPr>`
-    + `<w:p><w:pPr><w:jc w:val="${!cabecera && esProsaLarga(texto) ? 'both' : 'center'}"/></w:pPr>`
-    + `<w:r><w:rPr>${letra}`
-    + (cabecera ? `<w:color w:val="000000"/><w:b/>` : '')
-    + `</w:rPr><w:t>${escaparXml(texto)}</w:t></w:r></w:p></w:tc>`;
+  const celda = (texto, cabecera, i, vMerge) => {
+    /* Fila "continuación" de una fusión vertical: Word ignora su contenido para mostrarlo
+       (lo hereda de la celda `restart` de arriba), así que no lleva texto —si lo llevara, un
+       lector que no respete `vMerge` lo mostraría duplicado debajo del valor real. La celda
+       igual necesita un `<w:p/>` porque una `<w:tc>` sin ningún bloque no es OOXML válido. */
+    if (vMerge === 'continue') {
+      return `<w:tc><w:tcPr><w:tcW w:w="${anchoDe(i)}" w:type="pct"/><w:vMerge/>`
+        + `<w:vAlign w:val="center"/></w:tcPr><w:p/></w:tc>`;
+    }
+    return `<w:tc><w:tcPr><w:tcW w:w="${anchoDe(i)}" w:type="pct"/>`
+      + (vMerge === 'restart' ? `<w:vMerge w:val="restart"/>` : '')
+      + (cabecera ? `<w:shd w:val="clear" w:color="auto" w:fill="999999"/>` : '')
+      + `<w:vAlign w:val="center"/></w:tcPr>`
+      + `<w:p><w:pPr><w:jc w:val="${!cabecera && esProsaLarga(texto) ? 'both' : 'center'}"/></w:pPr>`
+      + `<w:r><w:rPr>${letra}`
+      + (cabecera ? `<w:color w:val="000000"/><w:b/>` : '')
+      + `</w:rPr><w:t>${escaparXml(texto)}</w:t></w:r></w:p></w:tc>`;
+  };
 
   let xml = `<w:p><w:pPr><w:keepNext/><w:outlineLvl w:val="9"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>${escaparXml(titulo)}</w:t></w:r></w:p>`;
   xml += `<w:tbl>`;
@@ -341,9 +361,18 @@ export function generarTablaOoxml(titulo, cabeceras, filas, fuente) {
   xml += `</w:tr>`;
 
   // Rows
-  filas.forEach((f) => {
+  const columnasFusion = fusion ? new Set(fusion.columnas) : null;
+  filas.forEach((f, filaIdx) => {
     xml += `<w:tr>`;
-    f.forEach((c, i) => { xml += celda(c, false, i); });
+    f.forEach((c, i) => {
+      let vMerge = null;
+      if (columnasFusion && columnasFusion.has(i)) {
+        const mismoGrupoQueAnterior = filaIdx > 0
+          && fusion.grupos[filaIdx] === fusion.grupos[filaIdx - 1];
+        vMerge = mismoGrupoQueAnterior ? 'continue' : 'restart';
+      }
+      xml += celda(c, false, i, vMerge);
+    });
     xml += `</w:tr>`;
   });
 
@@ -3350,7 +3379,8 @@ export function actualizarTablasOperacionesOoxml(xml, estudio, avisos) {
       };
 
       const tabla19 = filasTablaAnalisisTasasAjustadas(estudio, estudio.tasasPrestamo);
-      const filasOoxml = (tabla19 ? tabla19.filas : []).map((f) => [
+      const filasOrigen19 = tabla19 ? tabla19.filas : [];
+      const filasOoxml = filasOrigen19.map((f) => [
         fechaCortaOoxml(f.fechaPacto), f.tasa, pctPrestamo(f.porcentajeTasa),
         pctPrestamo(f.moodys), pctPrestamo(f.riesgoPais), pctPrestamo(f.total),
       ]);
@@ -3364,12 +3394,29 @@ export function actualizarTablasOperacionesOoxml(xml, estudio, avisos) {
         "Moody's Seasoned", 'Country Risk Premium', 'TOTAL',
       ];
 
+      /* Fusión vertical pedida por el usuario (2026-12-05) contra un informe real: Fecha,
+         Moody's y Country Risk Premium son el mismo valor para las 3 filas del trío
+         (PRIME/SOFR/TMC) de una misma fecha de desembolso, así que se fusionan en una sola
+         celda por grupo —`filasTablaAnalisisTasasAjustadas` arma los grupos consecutivos por
+         fecha (`flatMap` sobre `fechasPactoUnicas`), así que agrupar aquí por `fechaPacto` de
+         `filasOrigen19` reconstruye exactamente esos mismos cortes. */
+      let grupoFusion19 = -1;
+      let fechaAnteriorFusion19 = null;
+      const gruposFusion19 = filasOrigen19.map((f) => {
+        if (f.fechaPacto !== fechaAnteriorFusion19) {
+          grupoFusion19 += 1;
+          fechaAnteriorFusion19 = f.fechaPacto;
+        }
+        return grupoFusion19;
+      });
+      const fusion19 = { columnas: [0, 3, 4], grupos: gruposFusion19 };
+
       let salida = xmlActual;
       /* De atrás hacia adelante: sustituir uno mueve los offsets de los que van después. */
       for (const bloque of [...bloques].sort((a, b) => b.inicio - a.inicio)) {
         const nuevo = generarTablaOoxml(
           tituloDe(bloque, NOMBRE_TABLA_ANALISIS_TASAS_AJUSTADAS),
-          encabezados19, filasOoxml,
+          encabezados19, filasOoxml, null, fusion19,
         );
         let fin = bloque.fin;
         if (/FUENTE/i.test(nuevo)) fin = finDeFuenteSiguienteOoxml(salida, fin);
