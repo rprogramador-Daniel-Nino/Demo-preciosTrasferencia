@@ -309,12 +309,16 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
           />
           {loadingExcel ? (
             <div className="flex flex-col items-center gap-2 py-4">
-              <Loader2 className="w-10 h-10 text-[#0FA3A1] animate-spin" />
+              <div className="p-3 rounded-full bg-[#0FA3A1]/10">
+                <Loader2 className="w-10 h-10 text-[#0FA3A1] animate-spin" />
+              </div>
               <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">Procesando hojas de operaciones...</span>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-3 py-4">
-              <FileSpreadsheet className="w-10 h-10 text-[#0FA3A1]" />
+              <div className="p-3 rounded-full bg-[#0FA3A1]/10">
+                <FileSpreadsheet className="w-10 h-10 text-[#0FA3A1]" />
+              </div>
               <div>
                 <span className="text-sm text-zinc-800 dark:text-zinc-200 font-bold block">
                   Seleccionar o arrastrar archivo Excel de Operaciones PT (.xlsx)
@@ -515,7 +519,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
               </thead>
               <tbody>
                 {(study.operacionAdicional.filas || []).map((f, i) => (
-                  <tr key={i} className="border-t border-zinc-100 dark:border-zinc-800">
+                  <tr key={i} className="border-t border-zinc-100 dark:border-zinc-800 odd:bg-zinc-50/50 dark:odd:bg-zinc-900/20">
                     <td className="py-1.5 pr-2">
                       <input
                         type="text"
@@ -615,7 +619,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
                 </thead>
                 <tbody>
                   {study.prestamos.map((p, i) => (
-                    <tr key={i} className="border-t border-zinc-100 dark:border-zinc-800">
+                    <tr key={i} className="border-t border-zinc-100 dark:border-zinc-800 odd:bg-zinc-50/50 dark:odd:bg-zinc-900/20">
                       <td className="py-1.5 pr-2">
                         <input
                           type="text"
