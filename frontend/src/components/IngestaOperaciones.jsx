@@ -221,7 +221,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
           }
         }
         const concepto = vinc_tipo || 'sin tipo de operación';
-        setExcelMsg({ tipo: 'exito', titulo: `${concepto} por COP $ ${fmt(monto)}`, avisos });
+        setExcelMsg({ tipo: 'exito', titulo: `Operaciones procesadas con éxito: ${concepto} por COP $ ${fmt(monto)}`, avisos });
       } else if (study.tipo_estudio === 'prestamo' && res && res.prestamos && res.prestamos.length) {
         /* Excel de un estudio préstamo con solo la hoja de desembolsos, sin una operación de
            vinculados en la hoja genérica (p. ej. los intereses del préstamo todavía no se
@@ -339,10 +339,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
               {excelMsg.tipo === 'exito'
                 ? <CheckCircle2 className="w-5 h-5 text-emerald-500 flex-shrink-0" />
                 : <AlertTriangle className="w-5 h-5 text-rose-500 flex-shrink-0" />}
-              <span className="font-medium text-sm">
-                {excelMsg.tipo === 'exito' ? 'Operaciones procesadas con éxito: ' : ''}
-                {excelMsg.titulo}
-              </span>
+              <span className="font-medium text-sm">{excelMsg.titulo}</span>
             </div>
             {excelMsg.avisos.length > 0 && (
               <ul className="space-y-1.5 pl-7">
