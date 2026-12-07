@@ -468,6 +468,41 @@ test('el diagnóstico avisa de la muestra sin cargar y de las comparables sin ci
   assert.strictEqual(con.comparablesSinCifras, 1, 'la comparable sin estados financieros');
 });
 
+test('el diagnóstico NO aplica ninguna lógica del motor de comparables a un estudio tipo préstamo', () => {
+  /* Un préstamo usa el método PC contra tasas de mercado, nunca el motor de comparables del
+     método TU — no tiene embudo, ni matriz de rechazo, ni muestra de comparables, y nunca
+     los va a tener. Marcarlos como "faltantes" bloqueaba la radicación de un informe de
+     préstamo completo con un hallazgo que no le aplica. Reportado contra el estudio real de
+     MC COLOMBIA SAS, tipo préstamo (2026-12-07). */
+  const estudioPrestamo = { tipo_estudio: 'prestamo', anio: 2031 };
+  const d = diagnosticarCobertura('<p>x</p>', estudioPrestamo);
+  assert.strictEqual(d.razonesRechazoCubiertas, true);
+  assert.strictEqual(d.razonesRechazoDescuadradas, false);
+  assert.strictEqual(d.matrizRechazoDesactualizada, false);
+  assert.strictEqual(d.comparablesCubiertas, true);
+  assert.strictEqual(d.comparablesSinCifras, 0);
+  assert.deepStrictEqual(d.comparablesSinActividad, []);
+
+  /* Ni siquiera si el estudio arrastrara datos de comparables de otro flujo (una muestra
+     vieja, una matriz de un informe anterior que se reutilizó de plantilla): en un préstamo
+     se ignoran igual, no se evalúan contra ellos. */
+  const prestamoConRestos = {
+    ...estudioPrestamo,
+    embudoSeleccion: { ...embudoReal, evaluadas: 500 },
+    matrizRechazo: { universo: 5, porMotivo: { aceptadas: ['A'], rigorFuncional: ['B'] } },
+    comparables: conComparables.comparables,
+  };
+  const d2 = diagnosticarCobertura('<p>x</p>', prestamoConRestos);
+  assert.strictEqual(d2.razonesRechazoCubiertas, true);
+  assert.strictEqual(d2.razonesRechazoDescuadradas, false);
+  assert.strictEqual(d2.matrizRechazoDesactualizada, false);
+  assert.strictEqual(d2.comparablesCubiertas, true);
+  assert.strictEqual(d2.comparablesSinCifras, 0);
+
+  /* Pero sigue evaluando lo que SÍ aplica a un préstamo: macro, sector, narrativa. */
+  assert.ok(d.seriesFaltantes.length >= 6);
+});
+
 test('el diagnóstico reporta las series macro sin datos para el año del estudio', () => {
   const d = diagnosticarCobertura('<p>x</p>', { anio: 2031 });
   assert.ok(d.seriesFaltantes.length >= 6, 'debió reportar las series sin datos para 2031');

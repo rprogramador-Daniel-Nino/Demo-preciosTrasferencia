@@ -706,17 +706,28 @@ export function diagnosticarCobertura(rawHtml, study, datosMacro, analisisSector
     if (!serie || serie[year] === undefined) seriesFaltantes.push(concepto);
   });
 
+  /* Un estudio tipo préstamo no pasa por el motor de comparables —el método PC compara contra
+     tasas de mercado (PRIME/SOFR/TMC/Moody's/Riesgo País), nunca contra un universo de compañías
+     cribado con Capital IQ (eso es del método TU)—. `study.embudoSeleccion`/`matrizRechazo`/
+     `comparables` simplemente no existen para este tipo de estudio, y evaluarlos como si el
+     estudio los debiera traer marcaba, sin motivo, la Tabla 16/17/19 como "conservan la muestra
+     del informe de referencia": un préstamo jamás tiene esas tablas. Reportado contra el estudio
+     de MC COLOMBIA SAS, tipo préstamo (2026-12-07). */
+  const esPrestamo = !!(study && study.tipo_estudio === 'prestamo');
+
   /* La tabla de razones de rechazo solo se puede armar si el motor dejó su embudo, o si el
      estudio trae la matriz del universo (`matrizRechazo`, que manda cuando está presente —
      ver `filasRazonesRechazo`). Sin ninguna de las dos, esa tabla sale con los números que
      traiga la plantilla, que es exactamente lo que no debe pasar en un documento que se
      radica: hay que avisarlo antes. */
-  const razones = filasRazonesRechazo(study && study.embudoSeleccion, study && study.matrizRechazo);
+  const razones = esPrestamo
+    ? { filas: [] }
+    : filasRazonesRechazo(study && study.embudoSeleccion, study && study.matrizRechazo);
 
   /* Lo mismo para las tablas de la muestra y de los márgenes: sin comparables en el
      estudio se quedan con las compañías que trajera la plantilla, con nombre y margen.
      Es la fuga más visible que puede tener el documento, así que se avisa aparte. */
-  const comparables = filasComparablesInforme(study);
+  const comparables = esPrestamo ? [] : filasComparablesInforme(study);
 
   /* ── LA MATRIZ PUEDE ESTAR AL DÍA CONSIGO MISMA Y AUN ASÍ ATRASADA RESPECTO A LA MUESTRA ──
      `matrizRechazo` es una FOTO: se guarda cuando el paso 3 tiene el universo cargado, y desde
@@ -728,7 +739,7 @@ export function diagnosticarCobertura(rawHtml, study, datosMacro, analisisSector
      muestra vigente, foto o no.
      Detectado auditando ACO SOLUCIONES DE DRENAJE (2026-09-21). */
   const filaAceptadas = razones.filas.find((f) => f.clave === 'aceptadas');
-  const matrizConDatos = !!(study && study.matrizRechazo && study.matrizRechazo.porMotivo
+  const matrizConDatos = !esPrestamo && !!(study && study.matrizRechazo && study.matrizRechazo.porMotivo
     && Object.keys(study.matrizRechazo.porMotivo).length);
   const matrizRechazoDesactualizada = matrizConDatos
     && (filaAceptadas ? filaAceptadas.cuantas : 0) !== comparables.length;
@@ -742,18 +753,22 @@ export function diagnosticarCobertura(rawHtml, study, datosMacro, analisisSector
        III.C; esto dice si YA se generó (o se reutilizó) el análisis de esa actividad
        para este año — sin eso, el apartado sale con el respaldo genérico y marcador. */
     sectorNarrativaCubierta: !!(analisisSector && analisisSector.porAnio && analisisSector.porAnio[String(year)]),
-    razonesRechazoCubiertas: !razones.sinDatos,
+    /* Las seis que siguen son TODAS del motor de comparables (método TU): un préstamo (método
+       PC) nunca las tiene, así que para `esPrestamo` se devuelven ya "cubiertas"/vacías —ni
+       bloqueante ni advertencia—, en vez de evaluarlas contra campos que ese tipo de estudio no
+       trae nunca. */
+    razonesRechazoCubiertas: esPrestamo || !razones.sinDatos,
     /* Los conteos no suman el universo evaluado: algo cambió en el estudio después de
        ejecutar la selección y la tabla quedaría inconsistente. */
-    razonesRechazoDescuadradas: !razones.sinDatos && !razones.cuadra,
+    razonesRechazoDescuadradas: !esPrestamo && !razones.sinDatos && !razones.cuadra,
     /* La matriz cuadra consigo misma pero no con la muestra que el informe va a radicar (ver
        arriba): hay que reabrir el paso 3 con el cribado cargado para refrescarla, aunque esta
        tabla en concreto no avise de ningún descuadre interno. */
     matrizRechazoDesactualizada,
-    comparablesCubiertas: comparables.length > 0,
+    comparablesCubiertas: esPrestamo || comparables.length > 0,
     /* Comparables de la muestra sin estados financieros cargados: salen con hueco en la
        tabla de márgenes y no entran al rango. */
-    comparablesSinCifras: comparables.filter((f) => f.ajustado === null).length,
+    comparablesSinCifras: esPrestamo ? 0 : comparables.filter((f) => f.ajustado === null).length,
     /* ── LAS QUE SALDRIAN SIN ACTIVIDAD, POR NOMBRE ──
        El ANEXO B publica `descActividad || desc` y, faltando las dos, imprime literalmente
        «Descripción de actividad no disponible.» (anexoBHtml.js, docxRelleno.js). Eso se radicaba
@@ -765,7 +780,7 @@ export function diagnosticarCobertura(rawHtml, study, datosMacro, analisisSector
        social—, para que lo que se cuenta aquí sea exactamente lo que va a salir impreso. Y se
        devuelven los NOMBRES y no un conteo: «3 comparables sin actividad» obliga a buscarlas
        una por una en la tabla. */
-    comparablesSinActividad: ((study && study.comparables) || [])
+    comparablesSinActividad: esPrestamo ? [] : ((study && study.comparables) || [])
       .filter((c) => c && String(c.name || '').trim())
       .filter((c) => !String((c.descActividad || c.desc) || '').trim())
       .map((c) => String(c.name).trim()),
