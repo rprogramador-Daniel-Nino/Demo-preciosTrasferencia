@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Upload, FileSpreadsheet, CheckCircle2, Loader2, FileCheck, ArrowRight, Building2, Globe, DollarSign, AlertTriangle, Trash2 } from 'lucide-react';
+import { FileSpreadsheet, CheckCircle2, Loader2, FileCheck, Building2, Globe, DollarSign, AlertTriangle, Info, Trash2 } from 'lucide-react';
 import { fmt, montoOperacion } from '../utils/calculations';
 import { parseExcelOperations } from '../services/excelOperationsParser';
 import { avisoIdentificacionVinculado } from '../services/cotejoVinculado';
@@ -11,7 +11,7 @@ import { operacionesPrestamoCompleto } from '../services/flujoEstudio';
 
 export default function IngestaOperaciones({ study, updateStudy, mostrarErrores }) {
   const [loadingExcel, setLoadingExcel] = useState(false);
-  const [excelMsg, setExcelMsg] = useState('');
+  const [excelMsg, setExcelMsg] = useState(null);
   const [fileName, setFileName] = useState('');
 
   const actualizarPrestamo = (indice, campo, valor) => {
@@ -65,7 +65,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
     if (!file) return;
     setLoadingExcel(true);
     setFileName(file.name);
-    setExcelMsg('Analizando Excel de Operaciones con Vinculados...');
+    setExcelMsg({ tipo: 'alerta', titulo: 'Analizando Excel de Operaciones con Vinculados...', avisos: [] });
     
     try {
       const res = await parseExcelOperations(file);
@@ -134,19 +134,21 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
            con la primera. Decirlo aquí es lo que evita que el informe declare ante la
            DIAN una operación con un vinculado que no es el único. */
         if (res.contrapartes > 1) {
-          avisos.push(
-            `⚠ el archivo trae ${res.contrapartes} contrapartes distintas y el estudio guarda una sola ` +
-            `(${vinc}): revise el vinculado y el monto antes de generar el informe`
-          );
+          avisos.push({
+            nivel: 'alerta',
+            texto: `el archivo trae ${res.contrapartes} contrapartes distintas y el estudio guarda una sola ` +
+              `(${vinc}): revise el vinculado y el monto antes de generar el informe`,
+          });
         }
         /* Misma razón social con varios NIT entre secciones. El estudio guarda un solo
            `vinc_id`, así que sin este aviso el informe se va con la identificación de la
            primera fila y la diferencia con el resto del archivo no la ve nadie. */
         (res.idsDivergentes || []).forEach(d => {
-          avisos.push(
-            `⚠ «${d.vinculado}» aparece en el archivo con ${d.ids.length} identificaciones distintas ` +
-            `(${d.ids.join(', ')}): verifique cuál corresponde al vinculado del informe`
-          );
+          avisos.push({
+            nivel: 'alerta',
+            texto: `«${d.vinculado}» aparece en el archivo con ${d.ids.length} identificaciones distintas ` +
+              `(${d.ids.join(', ')}): verifique cuál corresponde al vinculado del informe`,
+          });
         });
         /* Los egresos son de otro formato (1001) y por eso `rows`/`monto` no los suma,
            pero callarlo hacía que el usuario viera un total menor al del archivo sin
@@ -154,24 +156,30 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
            el estudio a una operación de egreso: ahí el egreso no se descartó, se usó. */
         const egresos = res.egresosDescartados;
         if (egresos && egresos.filas > 0 && egreso !== true) {
-          avisos.push(
-            `⚠ se descartaron ${egresos.filas} ${egresos.filas === 1 ? 'operación' : 'operaciones'} de egreso ` +
-            `por COP $ ${fmt(egresos.monto)}: el estudio solo suma las operaciones de ingreso`
-          );
+          avisos.push({
+            nivel: 'alerta',
+            texto: `se descartaron ${egresos.filas} ${egresos.filas === 1 ? 'operación' : 'operaciones'} de egreso ` +
+              `por COP $ ${fmt(egresos.monto)}: el estudio solo suma las operaciones de ingreso`,
+          });
         }
         /* El umbral de 45.000/10.000 UVT decide cuál tipo de operación va al Informe
            Local, sin importar si es ingreso o egreso (ver comentario de más arriba). */
         if (seleccionUmbral && seleccionUmbral.aviso) {
-          avisos.push(seleccionUmbral.aviso);
+          /* `aviso` trae su propio «⚠ » inicial (ver seleccionOperacionUmbral.js): se
+             recorta aquí, en la capa de presentación, para no duplicar el símbolo junto
+             al icono que ahora pinta el render según `nivel`. El servicio no cambia —
+             sigue siendo el texto que usan sus propias pruebas. */
+          avisos.push({ nivel: 'alerta', texto: seleccionUmbral.aviso.replace(/^⚠\s*/, '') });
         }
         /* El parser ya no rellena el tipo con «Otros servicios (07)» cuando el archivo no
            lo trae, así que aquí puede llegar vacío. Decirlo es la mitad del trabajo: la
            Tabla 1 del informe saldrá con el concepto en blanco y hay que completarlo. */
         if (!vinc_tipo) {
-          avisos.push(
-            '⚠ el archivo no trae el tipo de operación (columna «Tipo de operación»): ' +
-            'el concepto de la Tabla 1 saldrá en blanco, complételo antes de radicar'
-          );
+          avisos.push({
+            nivel: 'alerta',
+            texto: 'el archivo no trae el tipo de operación (columna «Tipo de operación»): ' +
+              'el concepto de la Tabla 1 saldrá en blanco, complételo antes de radicar',
+          });
         }
         /* «4. Información adicional»: préstamos, reintegros y operaciones a nombre de
            vinculados que no se reflejan en el Estado de Resultados. No entran en el monto
@@ -180,37 +188,40 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
            cuando se leyó pero no llega al umbral, para que nadie la busque en el informe. */
         const ad = res.operacionAdicional;
         if (ad && ad.monto > umbralOperacionAdicional(study.anio)) {
-          avisos.push(
-            `ℹ el archivo trae información adicional (códigos 61 a 63) por COP $ ${fmt(ad.monto)} ` +
-            `en ${ad.filas.length} ${ad.filas.length === 1 ? 'operación' : 'operaciones'}: ` +
-            'supera el umbral, así que se publicará en la tabla «Operación adicional ' +
-            'Transacciones Intercompañía»'
-          );
+          avisos.push({
+            nivel: 'info',
+            texto: `el archivo trae información adicional (códigos 61 a 63) por COP $ ${fmt(ad.monto)} ` +
+              `en ${ad.filas.length} ${ad.filas.length === 1 ? 'operación' : 'operaciones'}: ` +
+              'supera el umbral, así que se publicará en la tabla «Operación adicional ' +
+              'Transacciones Intercompañía»',
+          });
         } else if (ad) {
-          avisos.push(
-            `ℹ el archivo trae información adicional por COP $ ${fmt(ad.monto)}, que no supera ` +
-            `los COP $ ${fmt(umbralOperacionAdicional(study.anio))}: no se publica en el informe`
-          );
+          avisos.push({
+            nivel: 'info',
+            texto: `el archivo trae información adicional por COP $ ${fmt(ad.monto)}, que no supera ` +
+              `los COP $ ${fmt(umbralOperacionAdicional(study.anio))}: no se publica en el informe`,
+          });
         }
         /* Aviso propio de estudios de préstamo: el parser ya leyó la hoja (o no la
            encontró) sin importar el tipo de estudio; aquí es donde se le dice al analista
            qué significa eso para SU estudio. */
         if (study.tipo_estudio === 'prestamo') {
           if (res.prestamos && res.prestamos.length) {
-            avisos.push(
-              `ℹ se detectaron ${res.prestamos.length} ${res.prestamos.length === 1 ? 'operación' : 'operaciones'} ` +
-              `de préstamo con ${res.prestamos[0].otorga || res.prestamos[0].recibe || 'el vinculado'}`
-            );
+            avisos.push({
+              nivel: 'info',
+              texto: `se detectaron ${res.prestamos.length} ${res.prestamos.length === 1 ? 'operación' : 'operaciones'} ` +
+                `de préstamo con ${res.prestamos[0].otorga || res.prestamos[0].recibe || 'el vinculado'}`,
+            });
           } else {
-            avisos.push(
-              '⚠ no se encontró la hoja de préstamos en este Excel (se esperaba un nombre que ' +
-              'contenga «préstamo»): verifique el archivo o ingrese los datos manualmente'
-            );
+            avisos.push({
+              nivel: 'alerta',
+              texto: 'no se encontró la hoja de préstamos en este Excel (se esperaba un nombre que ' +
+                'contenga «préstamo»): verifique el archivo o ingrese los datos manualmente',
+            });
           }
         }
-        const aviso = avisos.length ? ' · ' + avisos.join(' · ') : '';
         const concepto = vinc_tipo || 'sin tipo de operación';
-        setExcelMsg(`✅ Operaciones procesadas con éxito: ${concepto} por COP $ ${fmt(monto)}${aviso}`);
+        setExcelMsg({ tipo: 'exito', titulo: `Operaciones procesadas con éxito: ${concepto} por COP $ ${fmt(monto)}`, avisos });
       } else if (study.tipo_estudio === 'prestamo' && res && res.prestamos && res.prestamos.length) {
         /* Excel de un estudio préstamo con solo la hoja de desembolsos, sin una operación de
            vinculados en la hoja genérica (p. ej. los intereses del préstamo todavía no se
@@ -219,17 +230,27 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
            de en el `if` de arriba. Los préstamos sí se guardan —no caen en el mensaje
            genérico de "no se encontraron las hojas", que sería falso: sí se encontraron. */
         updateStudy({ prestamos: res.prestamos });
-        setExcelMsg(
-          `✅ Se detectaron ${res.prestamos.length} ${res.prestamos.length === 1 ? 'operación' : 'operaciones'} de préstamo ` +
-          `con ${res.prestamos[0].otorga || res.prestamos[0].recibe || 'el vinculado'}. ` +
-          'No se encontró una operación de vinculados en la hoja genérica del Excel — verifique si el archivo debía traer también los intereses.'
-        );
+        setExcelMsg({
+          tipo: 'exito',
+          titulo: `Se detectaron ${res.prestamos.length} ${res.prestamos.length === 1 ? 'operación' : 'operaciones'} de préstamo ` +
+            `con ${res.prestamos[0].otorga || res.prestamos[0].recibe || 'el vinculado'}. ` +
+            'No se encontró una operación de vinculados en la hoja genérica del Excel — verifique si el archivo debía traer también los intereses.',
+          avisos: [],
+        });
       } else {
-        setExcelMsg('⚠ No se encontraron las hojas u operaciones esperadas en este Excel. Verifique la estructura o ingrese los datos manualmente.');
+        setExcelMsg({
+          tipo: 'alerta',
+          titulo: 'No se encontraron las hojas u operaciones esperadas en este Excel. Verifique la estructura o ingrese los datos manualmente.',
+          avisos: [],
+        });
       }
     } catch (err) {
       console.error("Error al procesar el Excel de operaciones:", err);
-      setExcelMsg('⚠ No se pudo procesar el archivo Excel. Verifique la estructura de las hojas.');
+      setExcelMsg({
+        tipo: 'alerta',
+        titulo: 'No se pudo procesar el archivo Excel. Verifique la estructura de las hojas.',
+        avisos: [],
+      });
     } finally {
       setLoadingExcel(false);
     }
@@ -288,12 +309,16 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
           />
           {loadingExcel ? (
             <div className="flex flex-col items-center gap-2 py-4">
-              <Loader2 className="w-10 h-10 text-[#0FA3A1] animate-spin" />
+              <div className="p-3 rounded-full bg-[#0FA3A1]/10">
+                <Loader2 className="w-10 h-10 text-[#0FA3A1] animate-spin" />
+              </div>
               <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">Procesando hojas de operaciones...</span>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-3 py-4">
-              <FileSpreadsheet className="w-10 h-10 text-[#0FA3A1]" />
+              <div className="p-3 rounded-full bg-[#0FA3A1]/10">
+                <FileSpreadsheet className="w-10 h-10 text-[#0FA3A1]" />
+              </div>
               <div>
                 <span className="text-sm text-zinc-800 dark:text-zinc-200 font-bold block">
                   Seleccionar o arrastrar archivo Excel de Operaciones PT (.xlsx, .xlsm, .xlsb, .xls)
@@ -305,15 +330,31 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
         </div>
 
         {excelMsg && (
-          <div className={`p-4 rounded-xl text-xs flex gap-2 items-center ${
-            excelMsg.includes('✅')
+          <div className={`p-4 rounded-xl text-xs space-y-2 ${
+            excelMsg.tipo === 'exito'
               ? 'bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 text-emerald-800 dark:text-emerald-300'
               : 'bg-rose-50 dark:bg-rose-950/20 border border-rose-200 text-rose-800 dark:text-rose-300'
           }`}>
-            {excelMsg.includes('✅')
-              ? <CheckCircle2 className="w-5 h-5 text-emerald-500 flex-shrink-0" />
-              : <AlertTriangle className="w-5 h-5 text-rose-500 flex-shrink-0" />}
-            <span className="font-medium text-sm">{excelMsg}</span>
+            <div className="flex gap-2 items-center">
+              {excelMsg.tipo === 'exito'
+                ? <CheckCircle2 className="w-5 h-5 text-emerald-500 flex-shrink-0" />
+                : <AlertTriangle className="w-5 h-5 text-rose-500 flex-shrink-0" />}
+              <span className="font-medium text-sm">{excelMsg.titulo}</span>
+            </div>
+            {excelMsg.avisos.length > 0 && (
+              <ul className="space-y-1.5 pl-7">
+                {excelMsg.avisos.map((a, i) => (
+                  <li key={i} className={`flex gap-1.5 items-start ${
+                    a.nivel === 'alerta' ? 'text-amber-700 dark:text-amber-500' : 'text-zinc-600 dark:text-zinc-400'
+                  }`}>
+                    {a.nivel === 'alerta'
+                      ? <AlertTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                      : <Info className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />}
+                    <span>{a.texto}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
       </div>
@@ -351,7 +392,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
             </div>
 
             <div className="p-4 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/10 border border-emerald-200 dark:border-emerald-900/30 space-y-1">
-              <span className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold uppercase tracking-wider block">Monto Total Transaccionado</span>
+              <span className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold uppercase tracking-wider block"><DollarSign className="w-3.5 h-3.5 inline mr-1" />Monto Total Transaccionado</span>
               {/* El monto de la operación, no `t_s`: este paso escribe `monto` y
                   `monto_operacion`, y `t_s` son los ingresos operacionales que llegan
                   del estado financiero. Leer t_s aquí mostraba «COP $ 0» justo al lado
@@ -369,7 +410,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
             </div>
 
             <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 space-y-1">
-              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block">Compañía Vinculada</span>
+              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block"><Building2 className="w-3.5 h-3.5 inline mr-1" />Compañía Vinculada</span>
               <input
                 type="text"
                 value={study.vinc || ''}
@@ -379,7 +420,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
             </div>
 
             <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 space-y-1">
-              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block">País e ID Fiscal</span>
+              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block"><Globe className="w-3.5 h-3.5 inline mr-1" />País e ID Fiscal</span>
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -475,7 +516,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
               </thead>
               <tbody>
                 {(study.operacionAdicional.filas || []).map((f, i) => (
-                  <tr key={i} className="border-t border-zinc-100 dark:border-zinc-800">
+                  <tr key={i} className="border-t border-zinc-100 dark:border-zinc-800 odd:bg-zinc-50/50 dark:odd:bg-zinc-900/20">
                     <td className="py-1.5 pr-2">
                       <input
                         type="text"
@@ -575,7 +616,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
                 </thead>
                 <tbody>
                   {study.prestamos.map((p, i) => (
-                    <tr key={i} className="border-t border-zinc-100 dark:border-zinc-800">
+                    <tr key={i} className="border-t border-zinc-100 dark:border-zinc-800 odd:bg-zinc-50/50 dark:odd:bg-zinc-900/20">
                       <td className="py-1.5 pr-2">
                         <input
                           type="text"
