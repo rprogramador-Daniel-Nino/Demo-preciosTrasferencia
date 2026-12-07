@@ -391,7 +391,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
             </div>
 
             <div className="p-4 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/10 border border-emerald-200 dark:border-emerald-900/30 space-y-1">
-              <span className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold uppercase tracking-wider block">Monto Total Transaccionado</span>
+              <span className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold uppercase tracking-wider block"><DollarSign className="w-3.5 h-3.5 inline mr-1" />Monto Total Transaccionado</span>
               {/* El monto de la operación, no `t_s`: este paso escribe `monto` y
                   `monto_operacion`, y `t_s` son los ingresos operacionales que llegan
                   del estado financiero. Leer t_s aquí mostraba «COP $ 0» justo al lado
@@ -409,7 +409,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
             </div>
 
             <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 space-y-1">
-              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block">Compañía Vinculada</span>
+              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block"><Building2 className="w-3.5 h-3.5 inline mr-1" />Compañía Vinculada</span>
               <input
                 type="text"
                 value={study.vinc || ''}
@@ -419,7 +419,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
             </div>
 
             <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 space-y-1">
-              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block">País e ID Fiscal</span>
+              <span className="text-xs text-zinc-500 font-semibold uppercase tracking-wider block"><Globe className="w-3.5 h-3.5 inline mr-1" />País e ID Fiscal</span>
               <div className="flex gap-2">
                 <input
                   type="text"
