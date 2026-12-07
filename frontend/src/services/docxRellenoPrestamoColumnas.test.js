@@ -144,6 +144,38 @@ test('insertarTablasPrestamoColumnasOoxml: sin ninguna ancla, igual crea las tab
   assert.ok(avisos.some((a) => a.includes('revise la ubicación antes de radicar')));
 });
 
+test('insertarTablasPrestamoColumnasOoxml: sin ninguna ancla y con un cambio de sección a mitad '
+  + 'de documento, inserta en el cierre REAL del cuerpo, nunca dentro del <w:pPr> del cambio de '
+  + 'sección', () => {
+  /* Reproduce el .docx real de MC COLOMBIA SAS (2026-12-07): la plantilla trae un cambio de
+     sección a mitad de documento (p. ej. para pasar a horizontal en una tabla ancha), cuyo
+     <w:sectPr> vive dentro del <w:pPr> del párrafo que cierra esa sección —NO es el que
+     cierra el cuerpo—. `finDelCuerpoOoxml` usaba `indexOf`, encontraba ESTE sectPr (el
+     primero del documento) y empalmaba la tabla nueva en medio de su <w:pPr>: un <w:tbl> no
+     puede ser hijo de <w:pPr>, y Word se negaba a abrir el archivo resultante. */
+  const parrafoCambioDeSeccion =
+    '<w:p><w:pPr><w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/></w:sectPr></w:pPr></w:p>';
+  const xml = '<w:p><w:t>Nada que sirva de ancla.</w:t></w:p>'
+    + parrafoCambioDeSeccion
+    + '<w:p><w:t>Contenido después del cambio de sección.</w:t></w:p>'
+    + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>';
+  const avisos = [];
+  const salida = insertarTablasPrestamoColumnasOoxml(xml, ESTUDIO_PRESTAMO, avisos);
+
+  assert.ok(salida.includes(parrafoCambioDeSeccion),
+    'el párrafo del cambio de sección queda intacto, nada se le insertó dentro');
+  const iCambioSeccion = salida.indexOf(parrafoCambioDeSeccion);
+  const iContenido = salida.indexOf('Contenido después del cambio de sección.');
+  const iTabla4 = salida.indexOf('Transacciones Intercompañías');
+  const iSectFinal = salida.lastIndexOf('<w:sectPr');
+  assert.ok(iCambioSeccion < iContenido, 'el contenido intermedio sigue después del cambio de sección');
+  assert.ok(iContenido < iTabla4, 'la tabla se inserta DESPUÉS del contenido, no antes del cambio de sección');
+  assert.ok(iTabla4 < iSectFinal, 'la tabla se inserta antes del sectPr que de verdad cierra el cuerpo');
+  /* Ningún <w:tbl> debe quedar anidado dentro de un <w:pPr> en ningún lado del resultado. */
+  assert.ok(!/<w:pPr>(?:(?!<\/w:pPr>)[\s\S])*?<w:tbl>/.test(salida),
+    'ninguna tabla insertada quedó anidada dentro de un <w:pPr>');
+});
+
 test('insertarTablasPrestamoColumnasOoxml: el Histórico de la deuda se ancla entre «Criterios de '
   + 'vinculación económica» y «Activos a 31 de diciembre», no junto a Transacciones Intercompañía', () => {
   /* El orden real del informe de referencia (Autoland 2025): Tabla 4 (Transacciones

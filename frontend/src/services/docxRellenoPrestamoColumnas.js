@@ -210,15 +210,24 @@ export function quitarTablasPrestamoColumnasOoxml(xml) {
   return out;
 }
 
-/* Dónde termina el cuerpo del documento: justo antes del `<w:sectPr>` de la última sección,
-   o antes de `</w:body>` si no hay uno. Mismo criterio que usa `parrafoHermanoSiguiente`
-   (`docxRelleno.js`) para reconocer el final del cuerpo. Es el ancla de ÚLTIMO recurso —
-   nunca el objetivo—, para que la regla de "crear siempre, nunca solo avisar" se cumpla
-   incluso en una plantilla que no trae ni la ficha genérica ni la tabla de la Fase 2. */
+/* Dónde termina el cuerpo del documento: justo antes del `<w:sectPr>` de la ÚLTIMA sección,
+   o antes de `</w:body>` si no hay uno. Es el ancla de ÚLTIMO recurso — nunca el objetivo—,
+   para que la regla de "crear siempre, nunca solo avisar" se cumpla incluso en una plantilla
+   que no trae ni la ficha genérica ni la tabla de la Fase 2.
+   `lastIndexOf` buscando HACIA ATRÁS desde `</w:body>`, nunca `indexOf` desde el principio:
+   una plantilla con un cambio de sección a mitad de documento (orientación horizontal para
+   una tabla ancha, por ejemplo) trae un `<w:sectPr>` ANTERIOR, dentro del `<w:pPr>` del
+   párrafo que cierra esa sección intermedia —el PRIMERO en el documento, no el que cierra
+   el cuerpo—. Tomar ese como "el final" insertaba la tabla nueva DENTRO de ese `<w:pPr>` (un
+   `<w:tbl>` no puede ser hijo de `<w:pPr>`) y el .docx quedaba corrupto —Word se negaba a
+   abrirlo—: reportado el 2026-12-07 contra el informe real de MC COLOMBIA SAS, que trae
+   justo ese cambio de sección antes de «Transacciones Intercompañías» (sin ninguna de sus
+   anclas, cae en este último recurso). El sectPr que de verdad cierra el cuerpo es siempre
+   el más cercano a `</w:body>`, nunca el más cercano al principio. */
 function finDelCuerpoOoxml(xml) {
-  const iSect = xml.indexOf('<w:sectPr');
-  if (iSect >= 0) return iSect;
   const iBody = xml.indexOf('</w:body>');
+  const iSect = xml.lastIndexOf('<w:sectPr', iBody >= 0 ? iBody : xml.length);
+  if (iSect >= 0) return iSect;
   return iBody >= 0 ? iBody : xml.length;
 }
 
