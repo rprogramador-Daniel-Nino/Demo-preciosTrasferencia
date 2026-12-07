@@ -9,7 +9,9 @@ import {
   construirPromptTasasPrestamo, parsearRespuestaTasasPrestamo, fusionarTasasPrestamo,
   trocearFechas, combinarResultadosTasas, seriesDePrompt,
 } from '../services/prestamoTasasPrompts';
-import { serieDisponible, trioDeDireccion, aplicaRiesgoPais, ETIQUETAS_SERIE } from '../services/prestamoTasasCalculo';
+import {
+  serieDisponible, trioDeDireccion, aplicaRiesgoPais, ETIQUETAS_SERIE, corregirFuenteUrlTmcDesactualizada,
+} from '../services/prestamoTasasCalculo';
 import {
   fechasPactoUnicas, filasTablaRangoIntercuartil, filasTablaTasasSeleccionadas,
   filasTablaAnalisisTasasAjustadas,
@@ -229,6 +231,18 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
     tasasRef.current = siguiente;
     updateStudy({ tasasPrestamo: siguiente });
   };
+
+  /* Corrige en silencio, al abrir el estudio, cualquier TMC que se haya traído entre el
+     2026-12-04 y el 2026-12-07 con el enlace viejo (totoro.banrep.gov.co) — ver el
+     comentario de `corregirFuenteUrlTmcDesactualizada` en prestamoTasasCalculo.js. No
+     requiere que el analista pulse "Traer de la base de datos" fecha por fecha; `tasas` no
+     cambia de referencia cuando no hay nada que corregir, así que esto no re-dispara en
+     cada render. */
+  useEffect(() => {
+    const { tasas: corregido, huboCambios } = corregirFuenteUrlTmcDesactualizada(tasas);
+    if (huboCambios) guardarTasas(corregido);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tasas]);
 
   /* El Riesgo País ya NO se busca con "Buscar con IA" (ver prestamoTasasPrompts.js): se
      lee de Firestore (riesgoPaisDamodaran, actualizado dos veces al año desde el archivo

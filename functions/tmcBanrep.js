@@ -24,7 +24,9 @@ const { guardarSerieSoloNuevos } = require('./seriesTasasReferenciaMerge');
 asegurarAppFirebasePorDefecto();
 
 const URL_API = 'https://totoro.banrep.gov.co/sdmx/rest/data/BANREP.CIE,DF_TPM?format=xml-data-3.0.0';
-const URL_FUENTE = 'https://totoro.banrep.gov.co/sdmx/rest/data/BANREP.CIE,DF_TPM?format=xml-data-3.0.0';
+// `fuenteUrl` es para que el humano la abra en el navegador (se cita en el informe); el
+// endpoint SDMX de `URL_API` no sirve para eso — pedido explícito del usuario (2026-12-07).
+const URL_FUENTE = 'https://suameca.banrep.gov.co/estadisticas-economicas/informacionSerie/59/tasas_interes_politica_monetaria';
 const COLECCION = 'seriesTasasReferencia';
 const DOCUMENTO = 'tmc';
 

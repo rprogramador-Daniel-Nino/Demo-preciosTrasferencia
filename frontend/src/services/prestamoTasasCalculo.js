@@ -58,6 +58,46 @@ export const TRIOS_POR_DIRECCION = {
   activo: ['prime', 'cirr', 'libor'],
 };
 
+/* El API SDMX de BANREP.CIE:DF_TPM (totoro.banrep.gov.co) fue, por error, el `fuenteUrl`
+   que `functions/tmcBanrep.js` guardaba para TMC hasta el 2026-12-07: un enlace que un
+   humano no puede abrir para verificar el dato (descarga XML crudo), no la página SUAMECA
+   que sí se puede citar. Ya se corrigió en el origen (`functions/tmcBanrep.js`) y en el
+   documento maestro de Firestore (`seriesTasasReferencia/tmc`), pero un estudio que ya
+   había TRAÍDO el valor de TMC en esa ventana se quedó con el enlace viejo: `fuenteUrl` se
+   congela la primera vez que se trae (ver `useAutocompletarSerieDiaria` en
+   `PrestamoTasas.jsx`) y no se vuelve a leer solo. Este helper corrige, al cargar el
+   estudio, cualquier TMC que todavía apunte ahí, sin tocar el valor ni ninguna otra serie
+   — pedido explícito del usuario (2026-12-07): que el sistema actualice el enlace, no que
+   el analista tenga que abrir cada fecha y pulsar "Traer de la base de datos" a mano. */
+const URL_TOTORO_TMC_DESACTUALIZADA_SUBSTR = 'totoro.banrep.gov.co';
+export const URL_FUENTE_TMC_VIGENTE = 'https://suameca.banrep.gov.co/estadisticas-economicas/informacionSerie/59/tasas_interes_politica_monetaria';
+
+/**
+ * @param {object} tasas  `study.tasasPrestamo` (o el valor por defecto `{riesgoPais:{}, porFecha:{}}`).
+ * @returns {{tasas: object, huboCambios: boolean}}  Si no hay nada que corregir devuelve el
+ *   MISMO objeto `tasas` (misma referencia) para que un efecto en React no dispare un
+ *   guardado — y por tanto un re-render— en cada fecha donde ya estaba bien.
+ */
+export function corregirFuenteUrlTmcDesactualizada(tasas) {
+  const porFecha = tasas && tasas.porFecha;
+  if (!porFecha || typeof porFecha !== 'object') return { tasas, huboCambios: false };
+
+  let huboCambios = false;
+  const porFechaCorregido = {};
+  Object.entries(porFecha).forEach(([fecha, porSerie]) => {
+    const tmc = porSerie && porSerie.tmc;
+    if (tmc && typeof tmc.fuenteUrl === 'string' && tmc.fuenteUrl.includes(URL_TOTORO_TMC_DESACTUALIZADA_SUBSTR)) {
+      huboCambios = true;
+      porFechaCorregido[fecha] = { ...porSerie, tmc: { ...tmc, fuenteUrl: URL_FUENTE_TMC_VIGENTE } };
+    } else {
+      porFechaCorregido[fecha] = porSerie;
+    }
+  });
+
+  if (!huboCambios) return { tasas, huboCambios: false };
+  return { tasas: { ...tasas, porFecha: porFechaCorregido }, huboCambios: true };
+}
+
 /** Trío de series para una dirección dada; cae a `pasivo` si la dirección es `null` o
  *  desconocida — es el único caso real cubierto hasta ahora (Autoland). */
 export function trioDeDireccion(direccion) {

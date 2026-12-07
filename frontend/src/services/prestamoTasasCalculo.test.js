@@ -4,6 +4,7 @@ import {
   FECHA_INICIO_SOFR, serieDisponible, tasaAjustada, totalesPorFecha, rangoIntercuartil,
   TRIOS_POR_DIRECCION, trioDeDireccion, aplicaRiesgoPais,
   numeroDesdeTexto, parsearIndiceSpread, tasaEfectivaDeFila,
+  corregirFuenteUrlTmcDesactualizada, URL_FUENTE_TMC_VIGENTE,
 } from './prestamoTasasCalculo.js';
 
 /* Las cifras de estas pruebas vienen del informe real de Autoland 2025 (Tabla 19/20 del
@@ -189,4 +190,44 @@ test('tasaEfectivaDeFila es null sin tasaEA, sin índice reconocible, o sin el v
 test('serieDisponible: LIBOR no disponible después del 30/06/2023', () => {
   assert.strictEqual(serieDisponible('libor', '2018-06-30'), true);
   assert.strictEqual(serieDisponible('libor', '2024-01-01'), false);
+});
+
+test('corregirFuenteUrlTmcDesactualizada: reemplaza el enlace viejo de TMC (totoro) por el vigente (SUAMECA), sin tocar el valor', () => {
+  const tasas = {
+    riesgoPais: { valor: 2.845, confiable: true },
+    porFecha: {
+      '2020-10-27': {
+        prime: { valor: 3.25, confiable: true, fuenteUrl: 'https://suameca.banrep.gov.co/estadisticas-economicas/informacionSerie/220001/tasas_interes_prime' },
+        tmc: { valor: 4.5, confiable: true, fuenteUrl: 'https://totoro.banrep.gov.co/sdmx/rest/data/BANREP.CIE,DF_TPM?format=xml-data-3.0.0' },
+      },
+    },
+  };
+  const { tasas: corregido, huboCambios } = corregirFuenteUrlTmcDesactualizada(tasas);
+  assert.strictEqual(huboCambios, true);
+  assert.strictEqual(corregido.porFecha['2020-10-27'].tmc.fuenteUrl, URL_FUENTE_TMC_VIGENTE);
+  assert.strictEqual(corregido.porFecha['2020-10-27'].tmc.valor, 4.5);
+  assert.strictEqual(corregido.porFecha['2020-10-27'].tmc.confiable, true);
+  // El resto de series, intacto.
+  assert.strictEqual(corregido.porFecha['2020-10-27'].prime.fuenteUrl, tasas.porFecha['2020-10-27'].prime.fuenteUrl);
+  assert.strictEqual(corregido.riesgoPais, tasas.riesgoPais);
+});
+
+test('corregirFuenteUrlTmcDesactualizada: sin nada que corregir devuelve la MISMA referencia (no dispara guardados de más)', () => {
+  const tasas = {
+    porFecha: {
+      '2020-10-27': { tmc: { valor: 4.5, confiable: true, fuenteUrl: URL_FUENTE_TMC_VIGENTE } },
+      '2022-07-07': { tmc: { valor: null } },
+    },
+  };
+  const resultado = corregirFuenteUrlTmcDesactualizada(tasas);
+  assert.strictEqual(resultado.huboCambios, false);
+  assert.strictEqual(resultado.tasas, tasas);
+});
+
+test('corregirFuenteUrlTmcDesactualizada: tolera tasas vacías/sin porFecha (estudio recién creado)', () => {
+  assert.deepStrictEqual(corregirFuenteUrlTmcDesactualizada({ riesgoPais: {}, porFecha: {} }), {
+    tasas: { riesgoPais: {}, porFecha: {} }, huboCambios: false,
+  });
+  const vacio = { riesgoPais: {}, porFecha: {} };
+  assert.strictEqual(corregirFuenteUrlTmcDesactualizada(vacio).tasas, vacio);
 });
