@@ -277,7 +277,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
         }`}>
           <input
             type="file"
-            accept=".xlsx,.xls"
+            accept=".xlsx,.xlsm,.xlsb,.xls,.xltx,.xltm,.xlt,.ods,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12,application/vnd.ms-excel"
             disabled={loadingExcel}
             onChange={(e) => {
               if (e.target.files[0]) {
@@ -296,7 +296,7 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
               <FileSpreadsheet className="w-10 h-10 text-[#0FA3A1]" />
               <div>
                 <span className="text-sm text-zinc-800 dark:text-zinc-200 font-bold block">
-                  Seleccionar o arrastrar archivo Excel de Operaciones PT (.xlsx)
+                  Seleccionar o arrastrar archivo Excel de Operaciones PT (.xlsx, .xlsm, .xlsb, .xls)
                 </span>
                 <span className="text-xs text-zinc-400">Ejemplo: <code>Información Operaciones PT 2025-2 modificado cr.xlsx</code></span>
               </div>
