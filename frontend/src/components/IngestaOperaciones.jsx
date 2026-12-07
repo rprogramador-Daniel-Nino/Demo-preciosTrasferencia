@@ -44,6 +44,23 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
     });
   };
 
+  /* Editable igual que `prestamos` de más abajo: el Excel de operaciones trae esta sección
+     tal cual la trajo el archivo, pero el dato puede llegar incompleto o mal leído (p. ej.
+     vinculado/país/tipo de operación cortados o el monto en otra unidad) — pedido explícito
+     del usuario (2026-12-07) para el estudio de MC Colombia. El monto AGREGADO de la tarjeta
+     de arriba (`operacionAdicional.monto`, que decide el umbral) tiene su propio campo
+     editable y no se toca aquí a propósito: mismo criterio de responsabilidad única que ya
+     tenía ese campo frente a `filas` (ver `montoOperacionAdicional` en tablasOperaciones.js). */
+  const actualizarFilaOperacionAdicional = (indice, campo, valor) => {
+    const filas = study.operacionAdicional.filas.map((f, i) => (i === indice ? { ...f, [campo]: valor } : f));
+    updateStudy({ operacionAdicional: { ...study.operacionAdicional, filas } });
+  };
+
+  const eliminarFilaOperacionAdicional = (indice) => {
+    const filas = study.operacionAdicional.filas.filter((_, i) => i !== indice);
+    updateStudy({ operacionAdicional: { ...study.operacionAdicional, filas } });
+  };
+
   const handleExcelUpload = async (file) => {
     if (!file) return;
     setLoadingExcel(true);
@@ -449,20 +466,57 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-xs text-zinc-500 uppercase tracking-wider text-left">
-                  <th className="py-2 pr-4 font-semibold">Compañía vinculada</th>
-                  <th className="py-2 pr-4 font-semibold">País</th>
-                  <th className="py-2 pr-4 font-semibold">Tipo de operación</th>
-                  <th className="py-2 font-semibold text-right">Monto en pesos</th>
+                  <th className="py-2 pr-2 font-semibold">Compañía vinculada</th>
+                  <th className="py-2 pr-2 font-semibold">País</th>
+                  <th className="py-2 pr-2 font-semibold">Tipo de operación</th>
+                  <th className="py-2 pr-2 font-semibold text-right">Monto en pesos</th>
+                  <th className="py-2 font-semibold text-center">Quitar</th>
                 </tr>
               </thead>
               <tbody>
                 {(study.operacionAdicional.filas || []).map((f, i) => (
                   <tr key={i} className="border-t border-zinc-100 dark:border-zinc-800">
-                    <td className="py-2 pr-4 text-zinc-900 dark:text-zinc-100">{f.vinculado || '—'}</td>
-                    <td className="py-2 pr-4 text-zinc-600 dark:text-zinc-400">{f.pais || '—'}</td>
-                    <td className="py-2 pr-4 text-zinc-600 dark:text-zinc-400">{f.tipo || '—'}</td>
-                    <td className="py-2 text-right font-mono text-zinc-900 dark:text-zinc-100">
-                      {f.monto == null ? '—' : fmt(f.monto)}
+                    <td className="py-1.5 pr-2">
+                      <input
+                        type="text"
+                        value={f.vinculado || ''}
+                        onChange={(e) => actualizarFilaOperacionAdicional(i, 'vinculado', e.target.value)}
+                        className="w-full min-w-[9rem] bg-transparent border border-zinc-200 dark:border-zinc-800 rounded px-2 py-1 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-[#0FA3A1]"
+                      />
+                    </td>
+                    <td className="py-1.5 pr-2">
+                      <input
+                        type="text"
+                        value={f.pais || ''}
+                        onChange={(e) => actualizarFilaOperacionAdicional(i, 'pais', e.target.value)}
+                        className="w-28 bg-transparent border border-zinc-200 dark:border-zinc-800 rounded px-2 py-1 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-[#0FA3A1]"
+                      />
+                    </td>
+                    <td className="py-1.5 pr-2">
+                      <input
+                        type="text"
+                        value={f.tipo || ''}
+                        onChange={(e) => actualizarFilaOperacionAdicional(i, 'tipo', e.target.value)}
+                        className="w-full min-w-[9rem] bg-transparent border border-zinc-200 dark:border-zinc-800 rounded px-2 py-1 text-xs text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-[#0FA3A1]"
+                      />
+                    </td>
+                    <td className="py-1.5 pr-2">
+                      <input
+                        type="number"
+                        value={f.monto ?? ''}
+                        onChange={(e) => actualizarFilaOperacionAdicional(i, 'monto', e.target.value === '' ? null : Number(e.target.value))}
+                        className="w-36 bg-transparent border border-zinc-200 dark:border-zinc-800 rounded px-2 py-1 text-xs text-right font-mono text-zinc-950 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-[#0FA3A1]"
+                      />
+                    </td>
+                    <td className="py-1.5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => eliminarFilaOperacionAdicional(i)}
+                        title="Quitar esta operación"
+                        className="p-1 rounded hover:bg-red-50 dark:hover:bg-red-950/20 text-zinc-400 hover:text-red-600 transition-colors focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </td>
                   </tr>
                 ))}
