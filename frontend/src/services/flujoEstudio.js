@@ -5,7 +5,7 @@
  * volver a editar una etapa ya confirmada revierte esa confirmación y las que le siguen.
  */
 
-import { serieDisponible, trioDeDireccion, ETIQUETAS_SERIE } from './prestamoTasasCalculo.js';
+import { serieDisponible, trioDeDireccion, idPaisRiesgoPais, ETIQUETAS_SERIE } from './prestamoTasasCalculo.js';
 import { direccionPrestamoEstudio } from './tablasPrestamos.js';
 
 export const NUMERO_ETAPA = {
@@ -88,7 +88,17 @@ export function prestamoTasasCompleto(study) {
 
   const direccion = direccionPrestamoEstudio(study);
   const trio = trioDeDireccion(direccion);
-  const riesgoPaisFalta = !valorDeTasaValido(study.tasasPrestamo?.riesgoPais?.valor);
+  const riesgoPais = study.tasasPrestamo?.riesgoPais;
+  /* `paisId` (estampado en PrestamoTasas.jsx junto con el valor) es el país para el que ese
+     valor es válido. Un estudio duplicado ("Duplicar estudio", App.jsx) hereda el
+     `riesgoPais` del original tal cual — si luego se cambia el país del vinculado del
+     duplicado, este candado no debe dejarlo "completo" con el valor del país viejo. Sin
+     `paisId` (cualquier estudio guardado antes de este cambio) se asume vigente: no se
+     puede saber para qué país se trajo, y tratarlo como desactualizado invalidaría en masa
+     estudios ya completos que nunca tuvieron este problema. */
+  const riesgoPaisDesactualizado = riesgoPais?.paisId != null
+    && riesgoPais.paisId !== idPaisRiesgoPais(direccion, study.pais_vinc);
+  const riesgoPaisFalta = !valorDeTasaValido(riesgoPais?.valor) || riesgoPaisDesactualizado;
 
   const porFecha = {};
   fechasPactoDirecto(study).forEach((fecha) => {

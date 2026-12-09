@@ -326,21 +326,37 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
   /* El Riesgo País ya NO se busca con "Buscar con IA" (ver prestamoTasasPrompts.js): se
      lee de Firestore (riesgoPaisDamodaran, actualizado dos veces al año desde el archivo
      de Damodaran/NYU Stern) apenas hace falta, sin que el analista tenga que pedirlo. Solo
-     se intenta mientras no haya ya un valor y nadie lo haya corregido a mano — una vez
-     lleno, este efecto no vuelve a tocarlo. `idPaisRiesgo` decide cuál documento traer:
-     'colombia' en pasivo, el país del vinculado (`study.pais_vinc`, mapeado por
-     `idPaisRiesgoPais`) en activo — `null` si ese país todavía no se ha capturado o no
-     tiene un id de Damodaran conocido, caso en el que no hay nada que traer. */
-  const firmaRiesgoPais = tasas.riesgoPais?.editadoManualmente
-    ? 'M' : (typeof tasas.riesgoPais?.valor === 'number' ? 'V' : '_');
+     se intenta mientras no haya ya un valor VIGENTE (ver `riesgoPaisVigente` abajo) y nadie
+     lo haya corregido a mano para ESE MISMO país — una vez lleno, este efecto no vuelve a
+     tocarlo. `idPaisRiesgo` decide cuál documento traer: 'colombia' en pasivo, el país del
+     vinculado (`study.pais_vinc`, mapeado por `idPaisRiesgoPais`) en activo — `null` si ese
+     país todavía no se ha capturado o no tiene un id de Damodaran conocido, caso en el que
+     no hay nada que traer. */
+  /* `paisId` queda estampado en `tasas.riesgoPais` junto con el valor (ver las tres
+     escrituras más abajo) — el país para el que ese valor es válido. Sin este chequeo, un
+     estudio duplicado ("Duplicar estudio", App.jsx) hereda el `riesgoPais` del original
+     tal cual; si luego se cambia el país del vinculado del duplicado, el valor viejo
+     (del país equivocado) se quedaría para siempre porque la guarda solo miraba "¿ya hay
+     un número?", nunca de qué país era ese número — reportado por un compañero en una
+     sesión paralela, 2026-12-09. Un valor de un país distinto al actual se trata como no
+     vigente SIEMPRE, incluso si quedó marcado `editadoManualmente`: una corrección manual
+     hecha para un país ya no sirve para otro. Un `riesgoPais` SIN `paisId` (cualquier
+     estudio guardado antes de este cambio) se trata como vigente igual — no se puede saber
+     para qué país se trajo, y asumir que ya no sirve invalidaría en masa estudios ya
+     completos que nunca tuvieron este problema. */
+  const riesgoPaisVigente = !!tasas.riesgoPais
+    && (tasas.riesgoPais.paisId == null || tasas.riesgoPais.paisId === idPaisRiesgo);
+  const firmaRiesgoPais = !riesgoPaisVigente
+    ? '_'
+    : (tasas.riesgoPais?.editadoManualmente ? 'M' : (typeof tasas.riesgoPais?.valor === 'number' ? 'V' : '_'));
 
   useEffect(() => {
     if (!idPaisRiesgo) {
       setMensajeRiesgoPais('⚠ Falta el país del vinculado (cárguelo en Operaciones) — escriba el valor a mano mientras tanto.');
       return undefined;
     }
-    if (tasas.riesgoPais?.editadoManualmente) return undefined;
-    if (typeof tasas.riesgoPais?.valor === 'number') return undefined;
+    if (riesgoPaisVigente && tasas.riesgoPais?.editadoManualmente) return undefined;
+    if (riesgoPaisVigente && typeof tasas.riesgoPais?.valor === 'number') return undefined;
 
     let cancelado = false;
     setCargandoRiesgoPais(true);
@@ -355,6 +371,7 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
               confiable: true,
               fuenteUrl: datos.fuenteUrl || URL_FUENTE_DAMODARAN,
               editadoManualmente: false,
+              paisId: idPaisRiesgo,
             },
           });
           setMensajeRiesgoPais('');
@@ -445,7 +462,9 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
     const valor = valorDesdeInput(crudo);
     guardarTasas({
       ...tasas,
-      riesgoPais: { valor, editadoManualmente: valor !== null, confiable: false, fuenteUrl: null },
+      riesgoPais: {
+        valor, editadoManualmente: valor !== null, confiable: false, fuenteUrl: null, paisId: idPaisRiesgo,
+      },
     });
   };
 
@@ -466,6 +485,7 @@ export default function PrestamoTasas({ study, updateStudy, mostrarErrores }) {
             confiable: true,
             fuenteUrl: datos.fuenteUrl || URL_FUENTE_DAMODARAN,
             editadoManualmente: false,
+            paisId: idPaisRiesgo,
           },
         });
         setMensajeRiesgoPais('');

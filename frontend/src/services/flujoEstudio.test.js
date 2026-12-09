@@ -191,6 +191,71 @@ test('prestamoTasasCompleto: falso sin estudio', () => {
   assert.strictEqual(prestamoTasasCompleto(null).ok, false);
 });
 
+test('prestamoTasasCompleto: riesgoPais con paisId del país correcto sigue completo', () => {
+  const estudio = {
+    prestamos: PRESTAMOS_DOS_FECHAS,
+    tasasPrestamo: { ...TASAS_COMPLETAS, riesgoPais: { valor: 2.845, paisId: 'colombia' } },
+  };
+  assert.strictEqual(prestamoTasasCompleto(estudio).ok, true);
+});
+
+test('prestamoTasasCompleto: riesgoPais con paisId de OTRO país queda incompleto (desactualizado)', () => {
+  /* Caso real: un estudio duplicado ("Duplicar estudio") hereda el riesgoPais del
+     original — si el nuevo es pasivo (debería ser Colombia) pero el valor heredado trae
+     paisId de otro país, no debe contar como lleno aunque el número esté ahí. */
+  const estudio = {
+    prestamos: PRESTAMOS_DOS_FECHAS,
+    tasasPrestamo: { ...TASAS_COMPLETAS, riesgoPais: { valor: 99, paisId: 'chile' } },
+  };
+  const r = prestamoTasasCompleto(estudio);
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.faltantes.riesgoPais, true);
+});
+
+test('prestamoTasasCompleto: riesgoPais SIN paisId (estudio guardado antes de este cambio) sigue completo', () => {
+  const estudio = {
+    prestamos: PRESTAMOS_DOS_FECHAS,
+    tasasPrestamo: TASAS_COMPLETAS, // riesgoPais: { valor: 2.845 }, sin paisId
+  };
+  assert.strictEqual(prestamoTasasCompleto(estudio).ok, true);
+});
+
+test('prestamoTasasCompleto: en activo, riesgoPais con paisId del país del vinculado queda completo', () => {
+  const estudio = {
+    tipo_estudio: 'prestamo',
+    ent: 'Autoland S.A.S.',
+    pais_vinc: 'CHILE',
+    prestamos: PRESTAMO_ACTIVO_UNA_FECHA,
+    tasasPrestamo: {
+      riesgoPais: { valor: 1.5, paisId: 'chile' },
+      porFecha: {
+        '2022-07-07': { prime: { valor: 4.75 }, sofr: { valor: 1.1 }, tmc: { valor: 7.5 }, moodys: { valor: 1.19 } },
+      },
+    },
+  };
+  assert.strictEqual(prestamoTasasCompleto(estudio).ok, true);
+});
+
+test('prestamoTasasCompleto: en activo, riesgoPais con paisId de un país DISTINTO al vinculado queda incompleto', () => {
+  /* Simula duplicar un estudio activo con un vinculado en Perú y luego cambiar el país
+     del vinculado a Chile sin volver a traer el Riesgo País. */
+  const estudio = {
+    tipo_estudio: 'prestamo',
+    ent: 'Autoland S.A.S.',
+    pais_vinc: 'CHILE',
+    prestamos: PRESTAMO_ACTIVO_UNA_FECHA,
+    tasasPrestamo: {
+      riesgoPais: { valor: 2.1, paisId: 'peru' },
+      porFecha: {
+        '2022-07-07': { prime: { valor: 4.75 }, sofr: { valor: 1.1 }, tmc: { valor: 7.5 }, moodys: { valor: 1.19 } },
+      },
+    },
+  };
+  const r = prestamoTasasCompleto(estudio);
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.faltantes.riesgoPais, true);
+});
+
 test('prestamoTasasCompleto: préstamo activo pide el mismo trío PRIME/SOFR/TMC que pasivo (ya no CIRR/LIBOR)', () => {
   /* Decisión explícita del usuario (2026-12-09): el trío de tasas de mercado es el mismo
      sin importar la dirección del préstamo — ver `trioDeDireccion` en
