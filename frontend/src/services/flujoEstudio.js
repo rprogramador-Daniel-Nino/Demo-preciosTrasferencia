@@ -5,7 +5,7 @@
  * volver a editar una etapa ya confirmada revierte esa confirmación y las que le siguen.
  */
 
-import { serieDisponible, trioDeDireccion, aplicaRiesgoPais, ETIQUETAS_SERIE } from './prestamoTasasCalculo.js';
+import { serieDisponible, trioDeDireccion, ETIQUETAS_SERIE } from './prestamoTasasCalculo.js';
 import { direccionPrestamoEstudio } from './tablasPrestamos.js';
 
 export const NUMERO_ETAPA = {
@@ -77,19 +77,18 @@ function fechasPactoDirecto(study) {
   return fechas;
 }
 
-/* El trío de series y si aplica Riesgo País dependen de la dirección del préstamo
-   (`direccionPrestamoEstudio`, derivada de `prestamos[0]` contra `ent`): pasivo
-   (PRIME+SOFR+TMC, con Riesgo País) o activo (PRIME+CIRR+LIBOR, sin Riesgo País —
-   `PrestamoTasas.jsx` deshabilita ese input a propósito). Antes este candado pedía
-   siempre el trío y el Riesgo País de un préstamo pasivo, así que un préstamo activo
-   nunca lo podía abrir: el dato que pedía no se podía llenar. */
+/* El trío de series es siempre PRIME+SOFR+TMC, sin importar la dirección del préstamo
+   (`direccionPrestamoEstudio`, derivada de `prestamos[0]` contra `ent` — decisión
+   explícita del usuario, 2026-12-09, ver `trioDeDireccion` en prestamoTasasCalculo.js).
+   El Riesgo País siempre es obligatorio para los dos — solo cambia su fuente (Colombia en
+   pasivo, el país del vinculado en activo — ver `idPaisRiesgoPais` en
+   prestamoTasasCalculo.js). */
 export function prestamoTasasCompleto(study) {
   if (!study) return { ok: false, faltantes: { riesgoPais: false, porFecha: {} } };
 
   const direccion = direccionPrestamoEstudio(study);
   const trio = trioDeDireccion(direccion);
-  const riesgoPaisRequerido = aplicaRiesgoPais(direccion);
-  const riesgoPaisFalta = riesgoPaisRequerido && !valorDeTasaValido(study.tasasPrestamo?.riesgoPais?.valor);
+  const riesgoPaisFalta = !valorDeTasaValido(study.tasasPrestamo?.riesgoPais?.valor);
 
   const porFecha = {};
   fechasPactoDirecto(study).forEach((fecha) => {

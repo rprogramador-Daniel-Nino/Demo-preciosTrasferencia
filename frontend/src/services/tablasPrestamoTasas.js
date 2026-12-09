@@ -16,7 +16,7 @@ import { fmt, num } from '../utils/calculations.js';
 import { tienePrestamos, vinculadoDePrestamo, direccionPrestamoEstudio } from './tablasPrestamos.js';
 import {
   serieDisponible, totalesPorFecha, rangoIntercuartil,
-  trioDeDireccion, aplicaRiesgoPais, tasaEfectivaDeFila,
+  trioDeDireccion, tasaEfectivaDeFila,
 } from './prestamoTasasCalculo.js';
 
 export const NOMBRE_TABLA_RANGO_INTERCUARTIL_PRESTAMO = 'Rango intercuartil';
@@ -74,7 +74,7 @@ export function filasTablaRangoIntercuartil(estudio, tasasPrestamo) {
   if (!tienePrestamos(estudio)) return null;
   const direccion = direccionPrestamoEstudio(estudio);
   const trio = trioDeDireccion(direccion);
-  const riesgoPais = aplicaRiesgoPais(direccion) ? tasasPrestamo?.riesgoPais?.valor : 0;
+  const riesgoPais = tasasPrestamo?.riesgoPais?.valor;
   const filas = estudio.prestamos.map((p) => {
     const tasasFecha = tasasPrestamo?.porFecha?.[fechaReferenciaTasas(p)];
     const totales = tasasFecha ? totalesPorFecha(tasasFecha, riesgoPais, trio) : null;
@@ -147,10 +147,11 @@ const CATALOGO_DESCRIPCIONES_TASAS = {
 };
 
 /**
- * Tabla 18 "Tasas seleccionadas": las 3 tasas de referencia del trío (según la dirección del
- * préstamo — pasivo: PRIME+SOFR+TMC, activo: PRIME+CIRR+LIBOR) con su descripción y un
- * veredicto fijo "Aceptado", con el nombre del contribuyente en el banner. No depende de
- * `tasasPrestamo`: es la misma independientemente de qué cifras se hayan capturado.
+ * Tabla 18 "Tasas seleccionadas": las 3 tasas de referencia del trío (siempre PRIME+SOFR+TMC,
+ * sin importar la dirección del préstamo — ver `trioDeDireccion` en prestamoTasasCalculo.js)
+ * con su descripción y un veredicto fijo "Aceptado", con el nombre del contribuyente en el
+ * banner. No depende de `tasasPrestamo`: es la misma independientemente de qué cifras se
+ * hayan capturado.
  */
 export function filasTablaTasasSeleccionadas(estudio) {
   if (!tienePrestamos(estudio)) return null;
@@ -167,19 +168,20 @@ const ETIQUETA_SERIE = {
 };
 
 /**
- * Tabla 19 "Análisis de las tasas de interés ajustadas": 3 filas (el trío de la dirección)
- * por cada fecha de pacto única — no por préstamo, varios préstamos con la misma fecha
- * comparten las mismas 3 filas. Omite una serie, sin fila ni cero, cuando no está disponible
- * para esa fecha (`serieDisponible` — SOFR antes de abril de 2018, LIBOR después de junio de
- * 2023). El riesgo país sale `null` cuando no aplica (préstamo activo), nunca un valor
- * fantasma.
+ * Tabla 19 "Análisis de las tasas de interés ajustadas": 3 filas (el trío PRIME+SOFR+TMC,
+ * siempre el mismo sin importar la dirección — ver `trioDeDireccion`) por cada fecha de
+ * pacto única — no por préstamo, varios préstamos con la misma fecha comparten las mismas 3
+ * filas. Omite una serie, sin fila ni cero, cuando no está disponible para esa fecha
+ * (`serieDisponible` — SOFR antes de abril de 2018). El riesgo país siempre aplica
+ * (Colombia en pasivo, el país del vinculado en activo — ver `idPaisRiesgoPais` en
+ * prestamoTasasCalculo.js); sale `null` solo cuando todavía no se ha capturado, nunca un
+ * valor fantasma.
  */
 export function filasTablaAnalisisTasasAjustadas(estudio, tasasPrestamo) {
   if (!tienePrestamos(estudio)) return null;
   const direccion = direccionPrestamoEstudio(estudio);
   const trio = trioDeDireccion(direccion);
-  const riesgoPaisAplica = aplicaRiesgoPais(direccion);
-  const riesgoPais = riesgoPaisAplica ? tasasPrestamo?.riesgoPais?.valor : 0;
+  const riesgoPais = tasasPrestamo?.riesgoPais?.valor;
   const filas = fechasPactoUnicas(estudio).flatMap((fecha) => {
     const tasasFecha = tasasPrestamo?.porFecha?.[fecha];
     const totales = totalesPorFecha(tasasFecha, riesgoPais, trio);
@@ -190,7 +192,7 @@ export function filasTablaAnalisisTasasAjustadas(estudio, tasasPrestamo) {
         tasa: ETIQUETA_SERIE[serie],
         porcentajeTasa: tasasFecha?.[serie]?.valor ?? null,
         moodys: tasasFecha?.moodys?.valor ?? null,
-        riesgoPais: riesgoPaisAplica ? (riesgoPais ?? null) : null,
+        riesgoPais: riesgoPais ?? null,
         total: totales[serie],
       }));
   });

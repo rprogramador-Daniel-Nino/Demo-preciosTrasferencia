@@ -305,7 +305,13 @@ test('conclusionRangoIntercuartilPrestamo usa vinculadoDePrestamo, no estudio.vi
 });
 
 /* Estudio activo (Alciautos: el contribuyente otorga el préstamo a Favina Holdings), sin
-   tasaEA (solo "LIBOR + 1 punto"), con riesgo país de 99% para confirmar que NO se aplica. */
+   tasaEA (solo "LIBOR + 1 punto" — la tasa PACTADA del contrato, resuelta por
+   `tasaEfectivaDeFila` vía el índice LIBOR capturado abajo; no tiene que ver con el trío
+   de tasas de MERCADO usado para el rango, que desde el 2026-12-09 es siempre
+   PRIME+SOFR+TMC, sin importar la dirección — ver `trioDeDireccion`). El riesgo país de
+   99% es el del país del vinculado al que se presta (ya no el de Colombia): desde que el
+   riesgo país siempre aplica, un valor así de alto SÍ debe disparar el rango — confirma
+   que de verdad se está componiendo. */
 const ESTUDIO_ACTIVO_ALCIAUTOS = {
   ent: 'Alciautos S.A.S.', anio: 2025, tipo_estudio: 'prestamo',
   prestamos: [{
@@ -315,19 +321,21 @@ const ESTUDIO_ACTIVO_ALCIAUTOS = {
   }],
 };
 const TASAS_ACTIVO_ALCIAUTOS = {
-  riesgoPais: { valor: 99 }, // si se aplicara en 'activo', el rango se dispararía — no debe usarse
+  riesgoPais: { valor: 99 },
   porFecha: {
     '2018-06-30': {
-      prime: { valor: 8 }, cirr: { valor: 5 }, libor: { valor: 4.535 }, moodys: { valor: 1.14 },
+      prime: { valor: 8 }, sofr: { valor: 5 }, tmc: { valor: 4.535 }, moodys: { valor: 1.14 },
+      // LIBOR solo hace falta para resolver la tasa PACTADA (periodicidad), no entra al trío.
+      libor: { valor: 4.535 },
     },
   },
 };
 
-test('filasTablaRangoIntercuartil: en un préstamo activo usa PRIME+CIRR+LIBOR y no aplica riesgo país', () => {
+test('filasTablaRangoIntercuartil: en un préstamo activo usa el mismo trío PRIME+SOFR+TMC y SÍ aplica riesgo país', () => {
   const t = filasTablaRangoIntercuartil(ESTUDIO_ACTIVO_ALCIAUTOS, TASAS_ACTIVO_ALCIAUTOS);
   const fila = t.filas[0];
-  assert.ok(fila.rango.superior < 50, `el riesgo país de 99 no debe haberse aplicado: ${fila.rango.superior}`);
-  assert.strictEqual(fila.rango.n, 3, 'debe haber calculado con las 3 series del trío activo (prime/cirr/libor)');
+  assert.ok(fila.rango.superior > 50, `el riesgo país de 99 debe haberse aplicado: ${fila.rango.superior}`);
+  assert.strictEqual(fila.rango.n, 3, 'debe haber calculado con las 3 series del trío único (prime/sofr/tmc)');
 });
 
 test('filasTablaRangoIntercuartil: resuelve la tasa pactada por índice+spread cuando falta tasaEA', () => {
@@ -335,20 +343,18 @@ test('filasTablaRangoIntercuartil: resuelve la tasa pactada por índice+spread c
   assert.strictEqual(t.filas[0].tasaEA, 'LIBOR + 1 punto', 'el texto mostrado sigue siendo el original');
 });
 
-test('filasTablaTasasSeleccionadas: en dirección activa describe PRIME/CIRR/LIBOR, no SOFR/TMC', () => {
+test('filasTablaTasasSeleccionadas: en dirección activa describe el mismo trío PRIME/SOFR/TMC', () => {
   const t = filasTablaTasasSeleccionadas(ESTUDIO_ACTIVO_ALCIAUTOS);
   assert.strictEqual(t.filas.length, 3);
   assert.ok(t.filas.some((f) => /PRIME/.test(f.tasa)));
-  assert.ok(t.filas.some((f) => /CIRR/.test(f.tasa)));
-  assert.ok(t.filas.some((f) => /LIBOR/.test(f.tasa)));
-  assert.ok(!t.filas.some((f) => /SOFR/.test(f.tasa)));
-  assert.ok(!t.filas.some((f) => /TMC|Monetaria/.test(f.tasa)));
+  assert.ok(t.filas.some((f) => /SOFR/.test(f.tasa)));
+  assert.ok(t.filas.some((f) => /TMC|Monetaria/.test(f.tasa)));
 });
 
-test('filasTablaAnalisisTasasAjustadas: en dirección activa arma 3 filas PRIME/CIRR/LIBOR, sin riesgo país', () => {
+test('filasTablaAnalisisTasasAjustadas: en dirección activa arma 3 filas PRIME/SOFR/TMC, con el riesgo país capturado', () => {
   const t = filasTablaAnalisisTasasAjustadas(ESTUDIO_ACTIVO_ALCIAUTOS, TASAS_ACTIVO_ALCIAUTOS);
   assert.strictEqual(t.filas.length, 3);
-  assert.ok(t.filas.some((f) => f.tasa === 'CIRR'));
-  assert.ok(t.filas.some((f) => f.tasa === 'LIBOR'));
-  assert.ok(t.filas.every((f) => f.riesgoPais === null || f.riesgoPais === 0));
+  assert.ok(t.filas.some((f) => f.tasa === 'SOFR'));
+  assert.ok(t.filas.some((f) => f.tasa === 'TASA MONETARIA COLOM'));
+  assert.ok(t.filas.every((f) => f.riesgoPais === 99));
 });

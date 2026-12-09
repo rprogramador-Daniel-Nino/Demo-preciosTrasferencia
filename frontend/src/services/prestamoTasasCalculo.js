@@ -48,15 +48,64 @@ export function tasaAjustada(refPct, moodysPct, riesgoPaisPct) {
   return ((1 + ref) * (1 + moodys) * (1 + riesgo) - 1) * 100;
 }
 
-/* El trío de tasas de referencia depende de si el contribuyente colombiano es deudor
-   (préstamo pasivo, recibe el dinero) o acreedor (préstamo activo, lo presta) — confirmado
-   contra los libros de Excel reales que usan los contadores del despacho para calcular el
-   rango intercuartil ("Análisis de tasas ALCIAUTOS 2025.xlsx", "...SUNGROUW_2025.xlsx"):
-   los préstamos pasivos usan PRIME+SOFR+TMC, los activos PRIME+CIRR+LIBOR. */
+/* Históricamente el trío dependía de si el contribuyente colombiano era deudor (préstamo
+   pasivo, PRIME+SOFR+TMC) o acreedor (préstamo activo, PRIME+CIRR+LIBOR) — confirmado
+   contra los libros de Excel reales de los contadores del despacho ("Análisis de tasas
+   ALCIAUTOS 2025.xlsx", "...SUNGROUW_2025.xlsx"). Por decisión explícita del usuario
+   (2026-12-09), `trioDeDireccion` ya NO distingue: usa siempre el trío pasivo, sin
+   importar la dirección. `TRIOS_POR_DIRECCION.activo` se conserva (lo siguen usando
+   `prestamoTasasPrompts.js` y sus pruebas, parametrizadas explícitamente) pero ya no lo
+   entrega `trioDeDireccion`. */
 export const TRIOS_POR_DIRECCION = {
   pasivo: ['prime', 'sofr', 'tmc'],
   activo: ['prime', 'cirr', 'libor'],
 };
+
+/* Id de Firestore (riesgoPaisDamodaran/{id}) para cada país de PAIS_DIAN
+   (frontend/src/utils/calculations.js) — el id es el slug del nombre TAL COMO LO ESCRIBE
+   DAMODARAN EN INGLÉS (normalizarIdPais en functions/riesgoPaisDamodaranParser.js), no el
+   nombre común en inglés (ej. "Corea del Sur" es 'korea', no 'south-korea'). Verificado
+   el 2026-12-09 descargando y parseando el ctryprem.xlsx real (157 países). Rusia/
+   Federación Rusa queda fuera a propósito: el archivo actual no trae esa fila (Damodaran
+   dejó de publicarle Country Risk Premium) — un país ausente aquí cae al aviso ámbar
+   "escríbalo a mano" en PrestamoTasas.jsx, nunca se inventa un id. */
+export const MAPEO_PAIS_DIAN_A_ID_DAMODARAN = {
+  COLOMBIA: 'colombia',
+  'EMIRATOS ARABES': 'united-arab-emirates',
+  'EMIRATOS ARABES UNIDOS': 'united-arab-emirates',
+  MEXICO: 'mexico',
+  PERU: 'peru',
+  ECUADOR: 'ecuador',
+  ARGENTINA: 'argentina',
+  BRASIL: 'brazil',
+  BOLIVIA: 'bolivia',
+  CHILE: 'chile',
+  ALEMANIA: 'germany',
+  ESPANA: 'spain',
+  CHINA: 'china',
+  INDIA: 'india',
+  JAPON: 'japan',
+  'COREA DEL SUR': 'korea',
+  'PAISES BAJOS': 'netherlands',
+  SERBIA: 'serbia',
+  'ESTADOS UNIDOS': 'united-states',
+  TAIWAN: 'taiwan',
+  AUSTRALIA: 'australia',
+  SUDAFRICA: 'south-africa',
+  EGIPTO: 'egypt',
+  SINGAPUR: 'singapore',
+};
+
+/* Sin tilde, mayúsculas, sin espacios de sobra — mismo criterio que `paisCodigo` en
+   utils/calculations.js para el mismo tipo de dato. `study.pais_vinc` es un campo de
+   texto libre (no restringido a las claves de PAIS_DIAN): reportado 2026-12-09, un
+   estudio con "peru" en minúsculas no encontraba la clave 'PERU' del mapa de arriba, y el
+   Riesgo País quedaba sin poder traerse aunque el país sí estuviera capturado. */
+const sinAcentos = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().trim();
+
+export function idDamodaranDePais(paisDian) {
+  return MAPEO_PAIS_DIAN_A_ID_DAMODARAN[sinAcentos(paisDian)] || null;
+}
 
 /* El API SDMX de BANREP.CIE:DF_TPM (totoro.banrep.gov.co) fue, por error, el `fuenteUrl`
    que `functions/tmcBanrep.js` guardaba para TMC hasta el 2026-12-07: un enlace que un
@@ -98,17 +147,22 @@ export function corregirFuenteUrlTmcDesactualizada(tasas) {
   return { tasas: { ...tasas, porFecha: porFechaCorregido }, huboCambios: true };
 }
 
-/** Trío de series para una dirección dada; cae a `pasivo` si la dirección es `null` o
- *  desconocida — es el único caso real cubierto hasta ahora (Autoland). */
-export function trioDeDireccion(direccion) {
-  return TRIOS_POR_DIRECCION[direccion] || TRIOS_POR_DIRECCION.pasivo;
+/** Siempre el trío pasivo (PRIME+SOFR+TMC), sin importar la dirección — decisión explícita
+ *  del usuario (2026-12-09): un préstamo activo ya no usa PRIME+CIRR+LIBOR. El parámetro
+ *  se conserva para no romper a quien llama con una dirección (`PrestamoTasas.jsx`,
+ *  `flujoEstudio.js`, `tablasPrestamoTasas.js`), aunque ya no lo use. */
+export function trioDeDireccion(_direccion) {
+  return TRIOS_POR_DIRECCION.pasivo;
 }
 
-/** Si el riesgo país aplica para esta dirección: solo en pasivo (Colombia es el país
- *  deudor). En activo se omite, por decisión documentada en los papeles de trabajo reales
- *  (Alciautos: "No se toma Riesgo País según indicaciones"). */
-export function aplicaRiesgoPais(direccion) {
-  return direccion !== 'activo';
+/** El Riesgo País SIEMPRE aplica, pero la fuente cambia con la dirección: en pasivo
+ *  (Colombia es el país deudor) es siempre Colombia; en activo es el país del vinculado
+ *  al que se le presta (`study.pais_vinc`, capturado del Excel de operaciones) — `null`
+ *  si ese país todavía no se ha capturado o no tiene un id de Damodaran conocido
+ *  (`idDamodaranDePais`), nunca se asume Colombia por defecto en ese caso. */
+export function idPaisRiesgoPais(direccion, paisVinc) {
+  if (direccion === 'activo') return idDamodaranDePais(paisVinc);
+  return 'colombia';
 }
 
 /**

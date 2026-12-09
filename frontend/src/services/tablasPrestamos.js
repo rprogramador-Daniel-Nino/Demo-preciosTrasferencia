@@ -5,8 +5,12 @@ export const NOMBRES_TABLA_PRESTAMO = [
   'Préstamos con su vinculado',
 ];
 
+/* Mayúsculas, sin puntos ni comas, espacios colapsados — para que "AUTOLAND S.A.S."
+   (Datos del Contribuyente) y "Autoland SAS" (Excel de operaciones) comparen igual.
+   Reportado 2026-12-09: sin quitar la puntuación, esa única diferencia bastaba para que
+   `direccionPrestamo` no encontrara coincidencia y devolviera `null` en silencio. */
 const normalizarNombreCompania = (s) =>
-  String(s || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  String(s || '').toUpperCase().replace(/[.,]/g, '').replace(/\s+/g, ' ').trim();
 
 /** Quien NO es el contribuyente (`ent`) en la fila de un préstamo: el vinculado real,
  *  nunca `estudio.vinc` —un campo del motor de márgenes que puede quedar sin llenar o
@@ -39,6 +43,23 @@ export function direccionPrestamo(fila, ent) {
 export function direccionPrestamoEstudio(estudio) {
   if (!tienePrestamos(estudio)) return null;
   return direccionPrestamo(estudio.prestamos[0], estudio.ent);
+}
+
+/** Texto informativo de la dirección ya detectada (`direccionPrestamoEstudio`), para
+ *  mostrar en Operaciones (junto a la lista de préstamos) y en Tasas — compartido entre
+ *  `IngestaOperaciones.jsx` y `PrestamoTasas.jsx` para no duplicar el literal. `null` si
+ *  la dirección es desconocida (ningún préstamo coincide con el contribuyente). El trío de
+ *  referencia (PRIME+SOFR+TMC) es el mismo para las dos direcciones desde el 2026-12-09
+ *  (`trioDeDireccion` en prestamoTasasCalculo.js) — lo que sigue cambiando según dirección
+ *  es la fuente del Riesgo País, no el trío. */
+export function textoDireccionPrestamo(direccion) {
+  if (direccion === 'pasivo') {
+    return 'Préstamo pasivo — el contribuyente recibe el préstamo: trío de referencia PRIME + SOFR + TMC.';
+  }
+  if (direccion === 'activo') {
+    return 'Préstamo activo — el contribuyente otorga el préstamo: trío de referencia PRIME + SOFR + TMC.';
+  }
+  return null;
 }
 
 function fechaTexto(iso) {

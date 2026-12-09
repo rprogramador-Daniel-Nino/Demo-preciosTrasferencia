@@ -762,11 +762,11 @@ exports.actualizarSofrNyFedScheduled = onSchedule(
   },
 );
 
-/* Refresca Moody's Seasoned Aaa Corporate Bond Yield (FRED, Federal Reserve Bank of St.
-   Louis, serie AAA) que usa PrestamoTasas.jsx. A diario igual que PRIME/TMC/SOFR por
-   simplicidad operativa, aunque FRED solo publica un dato nuevo al mes — ver moodysFred.js.
-   Corre 10 minutos después de SOFR, sin razón funcional: solo para no disparar las cuatro a
-   la misma hora exacta. */
+/* Refresca Moody's Seasoned Aaa Corporate Bond Yield Relative to Yield on 10-Year Treasury
+   Constant Maturity (FRED, Federal Reserve Bank of St. Louis, serie AAA10Y — un spread,
+   diaria; hasta el 2026-12-09 se usaba la serie AAA, mensual) que usa PrestamoTasas.jsx. A
+   diario igual que PRIME/TMC/SOFR — ver moodysFred.js. Corre 10 minutos después de SOFR,
+   sin razón funcional: solo para no disparar las cuatro a la misma hora exacta. */
 exports.actualizarMoodysFredScheduled = onSchedule(
   {
     schedule: '30 6 * * *',
@@ -846,6 +846,76 @@ exports.generarAnalisisSector = onRequest(
       }
       console.error('Error generando el análisis de sector:', err);
       res.status(502).json({ error: 'No se pudo generar el análisis de sector: ' + err.message });
+    }
+  }
+);
+
+// Refresco bajo demanda de una de las 5 series de tasas del motor de préstamos
+// intercompañía (prime/tmc/sofr/moodys/riesgoPais) que usa PrestamoTasas.jsx. A diferencia
+// de los `onSchedule` de arriba (que corren solos, diario o 2x/año), este lo dispara el
+// frontend cuando detecta que no hay valor vigente para la fecha/país pedido — p. ej. al
+// probar con la fecha de hoy antes de que corra el cron diario, o en un Firestore de
+// pruebas recién creado donde el cron bianual de Damodaran nunca sembró ningún país.
+// Dispara EL MISMO scraper ya usado por el cron correspondiente (nunca duplica esa
+// lógica), con throttle server-side (ver refrescarTasaBajoDemanda.js) para no pegarle en
+// bucle a las fuentes externas si varios analistas abren estudios con fechas parecidas
+// casi al mismo tiempo. Mismo patrón que generarAnalisisSector: URL absoluta a esta Cloud
+// Function (ver frontend/src/services/refrescarTasaPrestamo.js), no pasa por el rewrite
+// /api/* de Hosting, no se porta a server.js (no tiene firebase-admin) ni al PHP de
+// cPanel. `firestore.rules` no cambia: las colecciones ya niegan escritura desde el
+// navegador; esta función escribe con el Admin SDK, que no pasa por esas reglas.
+const limitadorRefrescarTasaPrestamo = crearLimitadorPorIp({ maxPorMinuto: 10 });
+
+exports.refrescarTasaPrestamo = onRequest(
+  { region: 'us-central1', cors: true, timeoutSeconds: 120 },
+  async (req, res) => {
+    if (req.method !== 'POST') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+    if (await bloqueadoAcceso(req, res, limitadorRefrescarTasaPrestamo)) return;
+
+    const { esSerieSoportada, DOCUMENTO_THROTTLE_POR_SERIE, debeRefrescar } = require('./refrescarTasaBajoDemanda');
+    const serie = req.body && req.body.serie;
+    if (!esSerieSoportada(serie)) {
+      res.status(400).json({ error: `Serie no reconocida: "${serie}".` });
+      return;
+    }
+
+    try {
+      // Mismo motivo que en generarAnalisisSector/extraerEeff: no cargar firebase-admin
+      // ni los módulos de scraping en cada cold start de claude/gemini/extraerRut.
+      const { getFirestore } = require('firebase-admin/firestore');
+      const { asegurarAppFirebasePorDefecto } = require('./firebaseAdmin');
+      asegurarAppFirebasePorDefecto();
+      const db = getFirestore();
+      const { coleccion, documento } = DOCUMENTO_THROTTLE_POR_SERIE[serie];
+      const snap = await db.doc(`${coleccion}/${documento}`).get();
+      const actualizadoEnMs = snap.exists && snap.data().actualizadoEn
+        ? snap.data().actualizadoEn.toMillis()
+        : null;
+
+      if (!debeRefrescar(actualizadoEnMs)) {
+        res.status(200).json({ ok: true, refrescado: false, motivo: 'reciente' });
+        return;
+      }
+
+      // Dos invocaciones casi simultáneas pueden leer el mismo `actualizadoEn` viejo y
+      // ambas disparar la corrida real: aceptado a propósito (sin transacción de
+      // Firestore) porque los scrapers son idempotentes (`set()`/`guardarSerieSoloNuevos`)
+      // — solo duplica el costo de una llamada externa, nunca corrompe el dato.
+      const CORREDORES_POR_SERIE = {
+        prime: () => require('./primeBanrep').actualizarPrimeBanrep(),
+        tmc: () => require('./tmcBanrep').actualizarTmcBanrep(),
+        sofr: () => require('./sofrNyFed').actualizarSofrNyFed(),
+        moodys: () => require('./moodysFred').actualizarMoodysFred(),
+        riesgoPais: () => require('./riesgoPaisDamodaran').actualizarRiesgoPaisDamodaran(),
+      };
+      await CORREDORES_POR_SERIE[serie]();
+      res.status(200).json({ ok: true, refrescado: true });
+    } catch (err) {
+      console.error(`refrescarTasaPrestamo: no se pudo refrescar "${serie}":`, err);
+      res.status(502).json({ error: `No se pudo refrescar la serie "${serie}": ${err.message}` });
     }
   }
 );

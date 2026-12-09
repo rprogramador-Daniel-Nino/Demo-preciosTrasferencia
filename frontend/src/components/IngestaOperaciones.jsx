@@ -8,6 +8,7 @@ import {
 } from '../services/tablasOperaciones';
 import { evaluarSeleccionPorUmbral } from '../services/seleccionOperacionUmbral';
 import { operacionesPrestamoCompleto } from '../services/flujoEstudio';
+import { direccionPrestamoEstudio, textoDireccionPrestamo } from '../services/tablasPrestamos';
 
 export default function IngestaOperaciones({ study, updateStudy, mostrarErrores }) {
   const [loadingExcel, setLoadingExcel] = useState(false);
@@ -595,6 +596,32 @@ export default function IngestaOperaciones({ study, updateStudy, mostrarErrores 
               + Agregar préstamo
             </button>
           </div>
+          {/* Dirección (activo/pasivo) detectada automáticamente comparando el contribuyente
+              contra Otorga/Recibe (direccionPrestamoEstudio, tablasPrestamos.js) — texto de
+              solo lectura: no hay nada que seleccionar, ya sale de las columnas de abajo. Si hay
+              fila(s) de préstamo pero ninguna coincide con la Razón Social, se avisa en vez de
+              quedar en silencio (reportado 2026-12-09: "AUTOLAND S.A.S." vs "Autoland SAS" en el
+              Excel — la comparación es sensible a puntuación, no solo a mayúsculas/espacios). */}
+          {(() => {
+            const direccionDetectada = direccionPrestamoEstudio(study);
+            if (direccionDetectada) {
+              return <p className="text-xs text-zinc-500">{textoDireccionPrestamo(direccionDetectada)}</p>;
+            }
+            if (study.prestamos?.length > 0) {
+              return (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-800">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-500 shrink-0 mt-0.5" />
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    <span className="font-semibold">Tipo de préstamo: No reconocido.</span> Ni Otorga
+                    ni Recibe coinciden con la Razón Social del contribuyente (Datos del
+                    Contribuyente) — valide ambos datos, incluida la forma de escribir la razón
+                    social (p. ej. &quot;S.A.S.&quot; vs &quot;SAS&quot;).
+                  </p>
+                </div>
+              );
+            }
+            return null;
+          })()}
           {!study.prestamos || !study.prestamos.length ? (
             <p className="text-xs text-zinc-500">
               No hay operaciones de préstamo cargadas todavía. Suba el Excel de operaciones o agregue una fila a mano.

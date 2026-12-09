@@ -678,13 +678,17 @@ export async function leerJurisdiccionesNoCooperantes() {
 
 const RIESGO_PAIS_DAMODARAN = 'riesgoPaisDamodaran';
 
-/** Country Risk Premium de Colombia según Damodaran (NYU Stern), para el Riesgo País de
- *  `PrestamoTasas.jsx`. Dato compartido, no por usuario — mismo criterio que
- *  `jurisdiccionesNoCooperantes`. Solo lectura desde el navegador: lo actualiza
- *  `functions/riesgoPaisDamodaran.js` dos veces al año (ver `firestore.rules`). `null` si
- *  el cron todavía no corrió nunca (colección vacía). */
-export async function leerRiesgoPaisColombiaDamodaran() {
-  const instantanea = await getDoc(doc(db, RIESGO_PAIS_DAMODARAN, 'colombia'));
+/** Country Risk Premium de un país según Damodaran (NYU Stern), para el Riesgo País de
+ *  `PrestamoTasas.jsx` — `idPais` es el id de Firestore (ver `idPaisRiesgoPais` en
+ *  `prestamoTasasCalculo.js`: 'colombia' en pasivo, el país del vinculado en activo).
+ *  Dato compartido, no por usuario — mismo criterio que `jurisdiccionesNoCooperantes`.
+ *  Solo lectura desde el navegador: lo actualiza `functions/riesgoPaisDamodaran.js` dos
+ *  veces al año (ver `firestore.rules`). `null` si `idPais` viene vacío (país del
+ *  vinculado todavía sin capturar o sin mapeo conocido) o si el documento no existe
+ *  todavía en Firestore. */
+export async function leerRiesgoPaisDamodaran(idPais) {
+  if (!idPais) return null;
+  const instantanea = await getDoc(doc(db, RIESGO_PAIS_DAMODARAN, idPais));
   return instantanea.exists() ? instantanea.data() : null;
 }
 
@@ -716,10 +720,12 @@ export async function leerSerieSofrNyFed() {
   return instantanea.exists() ? instantanea.data() : null;
 }
 
-/** Serie histórica de Moody's Seasoned Aaa Corporate Bond Yield (FRED, Federal Reserve Bank
- *  of St. Louis, serie AAA) para `PrestamoTasas.jsx` — misma forma que las anteriores, pero
- *  MENSUAL (una fecha por mes, siempre día 01) en vez de diaria. Lo actualiza
- *  `functions/moodysFred.js` a diario. `null` si el cron todavía no corrió. */
+/** Serie histórica de Moody's Seasoned Aaa Corporate Bond Yield Relative to Yield on
+ *  10-Year Treasury Constant Maturity (FRED, Federal Reserve Bank of St. Louis, serie
+ *  AAA10Y — un spread, no el rendimiento absoluto; hasta el 2026-12-09 se usaba la serie
+ *  AAA, mensual) para `PrestamoTasas.jsx` — misma forma y misma frecuencia diaria que las
+ *  anteriores. Lo actualiza `functions/moodysFred.js` a diario. `null` si el cron todavía
+ *  no corrió. */
 export async function leerSerieMoodysFred() {
   const instantanea = await getDoc(doc(db, SERIES_TASAS_REFERENCIA, 'moodys'));
   return instantanea.exists() ? instantanea.data() : null;

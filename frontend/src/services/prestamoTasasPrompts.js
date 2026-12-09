@@ -9,7 +9,8 @@
    `seriesTasasReferencia/tmc` (API SDMX oficial del Banco de la República, dataflow
    BANREP.CIE:DF_TPM, a diario), SOFR de `seriesTasasReferencia/sofr` (Federal Reserve Bank
    of New York, a diario) y Moody's de `seriesTasasReferencia/moodys` (FRED, Federal Reserve
-   Bank of St. Louis, a diario, serie mensual) — no por búsqueda de IA, ver
+   Bank of St. Louis, a diario — serie AAA10Y, spread Aaa/Tesoro 10Y, desde el 2026-12-09)
+   — no por búsqueda de IA, ver
    `PrestamoTasas.jsx`. Antes este módulo también los pedía en el mismo prompt, y
    `fusionarTasasPrestamo` los trataba igual que cualquier otra serie; se retiraron de los
    dos para que un "Buscar con IA" posterior (que sigue haciendo falta para CIRR/LIBOR) no

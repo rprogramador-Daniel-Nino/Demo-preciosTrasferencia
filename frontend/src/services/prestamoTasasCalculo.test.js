@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import {
   FECHA_INICIO_SOFR, serieDisponible, tasaAjustada, totalesPorFecha, rangoIntercuartil,
-  TRIOS_POR_DIRECCION, trioDeDireccion, aplicaRiesgoPais,
+  TRIOS_POR_DIRECCION, trioDeDireccion, idDamodaranDePais, idPaisRiesgoPais,
   numeroDesdeTexto, parsearIndiceSpread, tasaEfectivaDeFila,
   corregirFuenteUrlTmcDesactualizada, URL_FUENTE_TMC_VIGENTE,
 } from './prestamoTasasCalculo.js';
@@ -104,25 +104,50 @@ test('serieDisponible: PRIME y TMC no tienen esa restricción', () => {
   assert.strictEqual(serieDisponible('tmc', '2000-01-01'), true);
 });
 
-test('TRIOS_POR_DIRECCION: pasivo es PRIME+SOFR+TMC, activo es PRIME+CIRR+LIBOR', () => {
+test('TRIOS_POR_DIRECCION: conserva ambos tríos (pasivo PRIME+SOFR+TMC, activo PRIME+CIRR+LIBOR) para prestamoTasasPrompts.js', () => {
   assert.deepStrictEqual(TRIOS_POR_DIRECCION.pasivo, ['prime', 'sofr', 'tmc']);
   assert.deepStrictEqual(TRIOS_POR_DIRECCION.activo, ['prime', 'cirr', 'libor']);
 });
 
-test('trioDeDireccion devuelve el trio de la dirección dada', () => {
+test('trioDeDireccion: siempre PRIME+SOFR+TMC, sin importar la dirección (decisión explícita del usuario, 2026-12-09)', () => {
   assert.deepStrictEqual(trioDeDireccion('pasivo'), ['prime', 'sofr', 'tmc']);
-  assert.deepStrictEqual(trioDeDireccion('activo'), ['prime', 'cirr', 'libor']);
+  assert.deepStrictEqual(trioDeDireccion('activo'), ['prime', 'sofr', 'tmc']);
+  assert.deepStrictEqual(trioDeDireccion(null), ['prime', 'sofr', 'tmc']);
+  assert.deepStrictEqual(trioDeDireccion('otra'), ['prime', 'sofr', 'tmc']);
 });
 
-test('trioDeDireccion cae a pasivo con dirección desconocida o ausente', () => {
-  assert.deepStrictEqual(trioDeDireccion(null), TRIOS_POR_DIRECCION.pasivo);
-  assert.deepStrictEqual(trioDeDireccion('otra'), TRIOS_POR_DIRECCION.pasivo);
+test('idDamodaranDePais resuelve el id de Firestore para un país conocido de PAIS_DIAN', () => {
+  assert.strictEqual(idDamodaranDePais('CHILE'), 'chile');
+  assert.strictEqual(idDamodaranDePais('ESTADOS UNIDOS'), 'united-states');
 });
 
-test('aplicaRiesgoPais es true en pasivo o dirección desconocida, false en activo', () => {
-  assert.strictEqual(aplicaRiesgoPais('pasivo'), true);
-  assert.strictEqual(aplicaRiesgoPais('activo'), false);
-  assert.strictEqual(aplicaRiesgoPais(null), true);
+test('idDamodaranDePais ignora mayúsculas/tildes — "peru" (tal como lo escribe el analista) resuelve igual que "PERU"', () => {
+  assert.strictEqual(idDamodaranDePais('peru'), 'peru');
+  assert.strictEqual(idDamodaranDePais('Perú'), 'peru');
+  assert.strictEqual(idDamodaranDePais('  Peru  '), 'peru');
+});
+
+test('idDamodaranDePais: null para un país sin mapeo conocido (Rusia no tiene fila en Damodaran)', () => {
+  assert.strictEqual(idDamodaranDePais('RUSIA'), null);
+  assert.strictEqual(idDamodaranDePais(''), null);
+  assert.strictEqual(idDamodaranDePais(undefined), null);
+});
+
+test('idPaisRiesgoPais: pasivo siempre es Colombia, sin importar pais_vinc', () => {
+  assert.strictEqual(idPaisRiesgoPais('pasivo', 'CHILE'), 'colombia');
+  assert.strictEqual(idPaisRiesgoPais('pasivo', ''), 'colombia');
+  assert.strictEqual(idPaisRiesgoPais(null, ''), 'colombia');
+});
+
+test('idPaisRiesgoPais: activo usa el país del vinculado mapeado a Damodaran', () => {
+  assert.strictEqual(idPaisRiesgoPais('activo', 'CHILE'), 'chile');
+  assert.strictEqual(idPaisRiesgoPais('activo', 'ESTADOS UNIDOS'), 'united-states');
+});
+
+test('idPaisRiesgoPais: activo sin pais_vinc capturado, o sin mapeo conocido, da null (nunca asume Colombia)', () => {
+  assert.strictEqual(idPaisRiesgoPais('activo', ''), null);
+  assert.strictEqual(idPaisRiesgoPais('activo', undefined), null);
+  assert.strictEqual(idPaisRiesgoPais('activo', 'RUSIA'), null);
 });
 
 test('totalesPorFecha con series custom (activo) calcula cirr/libor en vez de sofr/tmc', () => {

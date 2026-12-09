@@ -191,20 +191,19 @@ test('prestamoTasasCompleto: falso sin estudio', () => {
   assert.strictEqual(prestamoTasasCompleto(null).ok, false);
 });
 
-test('prestamoTasasCompleto: préstamo activo no exige Riesgo País y pide PRIME/CIRR/LIBOR, no TMC/SOFR', () => {
-  /* Bug original reportado: en un préstamo donde el contribuyente otorga el dinero
-     (dirección "activo"), el input de Riesgo País queda deshabilitado a propósito
-     (PrestamoTasas.jsx) y el trío real pedido es PRIME+CIRR+LIBOR — no TMC/SOFR. Antes de
-     este fix, `prestamoTasasCompleto` pedía igual el Riesgo País (que el usuario no podía
-     llenar) y miraba TMC/SOFR en vez de CIRR/LIBOR, así que el candado nunca se abría. */
+test('prestamoTasasCompleto: préstamo activo pide el mismo trío PRIME/SOFR/TMC que pasivo (ya no CIRR/LIBOR)', () => {
+  /* Decisión explícita del usuario (2026-12-09): el trío de tasas de mercado es el mismo
+     sin importar la dirección del préstamo — ver `trioDeDireccion` en
+     prestamoTasasCalculo.js. Antes de esto, un préstamo activo pedía PRIME+CIRR+LIBOR. */
   const estudio = {
     tipo_estudio: 'prestamo',
     ent: 'Autoland S.A.S.',
     prestamos: PRESTAMO_ACTIVO_UNA_FECHA,
     tasasPrestamo: {
+      riesgoPais: { valor: 2.845 },
       porFecha: {
         '2022-07-07': {
-          prime: { valor: 4.75 }, cirr: { valor: 2.1 }, libor: { valor: 1.2 }, moodys: { valor: 1.19 },
+          prime: { valor: 4.75 }, sofr: { valor: 1.1 }, tmc: { valor: 7.5 }, moodys: { valor: 1.19 },
         },
       },
     },
@@ -215,7 +214,7 @@ test('prestamoTasasCompleto: préstamo activo no exige Riesgo País y pide PRIME
   assert.deepStrictEqual(r.faltantes.porFecha, {});
 });
 
-test('prestamoTasasCompleto: préstamo activo con solo TMC/SOFR llenos sigue incompleto (pide CIRR/LIBOR)', () => {
+test('prestamoTasasCompleto: préstamo activo también exige Riesgo País (del país del vinculado, no de Colombia)', () => {
   const estudio = {
     tipo_estudio: 'prestamo',
     ent: 'Autoland S.A.S.',
@@ -223,14 +222,33 @@ test('prestamoTasasCompleto: préstamo activo con solo TMC/SOFR llenos sigue inc
     tasasPrestamo: {
       porFecha: {
         '2022-07-07': {
-          prime: { valor: 4.75 }, tmc: { valor: 7.5 }, sofr: { valor: 1.1 }, moodys: { valor: 1.19 },
+          prime: { valor: 4.75 }, sofr: { valor: 1.1 }, tmc: { valor: 7.5 }, moodys: { valor: 1.19 },
         },
       },
     },
   };
   const r = prestamoTasasCompleto(estudio);
   assert.strictEqual(r.ok, false);
-  assert.deepStrictEqual(r.faltantes.porFecha['2022-07-07'].slice().sort(), ['cirr', 'libor']);
+  assert.strictEqual(r.faltantes.riesgoPais, true);
+});
+
+test('prestamoTasasCompleto: préstamo activo con solo PRIME/Moody\'s lleno sigue incompleto (pide SOFR/TMC)', () => {
+  const estudio = {
+    tipo_estudio: 'prestamo',
+    ent: 'Autoland S.A.S.',
+    prestamos: PRESTAMO_ACTIVO_UNA_FECHA,
+    tasasPrestamo: {
+      riesgoPais: { valor: 2.845 },
+      porFecha: {
+        '2022-07-07': {
+          prime: { valor: 4.75 }, moodys: { valor: 1.19 },
+        },
+      },
+    },
+  };
+  const r = prestamoTasasCompleto(estudio);
+  assert.strictEqual(r.ok, false);
+  assert.deepStrictEqual(r.faltantes.porFecha['2022-07-07'].slice().sort(), ['sofr', 'tmc']);
 });
 
 test('operacionesPrestamoCompleto exige al menos una fila de préstamo detectada', () => {

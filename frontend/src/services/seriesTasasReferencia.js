@@ -22,3 +22,23 @@ export function valorVigenteEnFecha(datos, fecha, maxDiasAtras = 10) {
   }
   return null;
 }
+
+/** El valor más reciente publicado en o antes de `fecha`, SIN el límite de `maxDiasAtras`
+ *  — a diferencia de `valorVigenteEnFecha`. Último recurso: se usa solo después de haber
+ *  intentado el refresco bajo demanda (ver refrescarTasaPrestamo.js/PrestamoTasas.jsx) y
+ *  confirmado que la fuente no tiene nada más nuevo que publicar — en ese caso, usar el
+ *  último dato real sigue siendo mejor que dejarlo en blanco (nunca interpola ni inventa:
+ *  el valor es real, solo más viejo que la ventana normal de tolerancia). Devuelve
+ *  `{valor, fecha}` con la fecha real encontrada (para que quien lo revise sepa que no es
+ *  del día pedido), o `null` si no hay ningún dato en o antes de `fecha`. */
+export function valorMasRecienteDisponible(datos, fecha) {
+  if (!datos || typeof fecha !== 'string') return null;
+  let mejorFecha = null;
+  for (const f of Object.keys(datos)) {
+    if (typeof datos[f] !== 'number') continue;
+    if (f > fecha) continue;
+    if (mejorFecha === null || f > mejorFecha) mejorFecha = f;
+  }
+  if (mejorFecha === null) return null;
+  return { valor: datos[mejorFecha], fecha: mejorFecha };
+}

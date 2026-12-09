@@ -204,6 +204,14 @@ test('direccionPrestamo es null si ni otorga ni recibe coinciden con el contribu
   assert.strictEqual(direccionPrestamo(fila, 'C'), null);
 });
 
+test('direccionPrestamo ignora puntos/comas al comparar — "AUTOLAND S.A.S." (contribuyente) vs "Autoland SAS" (Excel)', () => {
+  /* Reportado 2026-12-09: antes de ignorar la puntuación, esta diferencia bastaba para
+     que `direccionPrestamo` devolviera null sin avisar — aunque el estudio real sí tenía
+     la fila de préstamo correcta. */
+  const fila = { otorga: 'Inversiones San Jeronimo SpA', recibe: 'Autoland SAS' };
+  assert.strictEqual(direccionPrestamo(fila, 'AUTOLAND S.A.S.'), 'pasivo');
+});
+
 test('direccionPrestamoEstudio usa el primer préstamo del estudio', () => {
   const estudio = {
     tipo_estudio: 'prestamo', ent: 'Suma Movil SAS',
