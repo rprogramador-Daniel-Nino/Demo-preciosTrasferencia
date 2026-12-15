@@ -320,6 +320,31 @@ Fase 1.
 
 ### Fase 2 — Flujo de la bandeja (Cambio 2)
 
+**Avance 2026-12-15:** Task 6 implementado y verificado con TDD. Hallazgo importante
+en el camino: `rolEnEstudio` (`firestoreModelo.js`) devolvía `null` (sin acceso) para
+cualquier documento sin `compartidoCon` — es decir, para la inmensa mayoría de los
+estudios desde el 2026-12-14, incluido todo lo que crea esta misma fase. Sin
+corregirlo, abrir el estudio de un compañero desde la bandeja nueva se habría visto
+"de solo lectura" (el guardado real lo rechaza `escribirEstudioSinPisar` con
+`exigirEdicion: true`), justo lo opuesto al objetivo del cambio. Se corrigió para que
+la ausencia de `compartidoCon` resuelva `ROL_EDITOR` por defecto — la política
+vigente, "cualquier esMiembro() edita" — y solo un documento que SÍ trae esa lista
+legada (de antes del retiro del opt-in) siga resolviendo el nivel con ella; test
+nuevo en `firestoreModelo.test.js` cubre el default, y el único test que asumía "sin
+`compartidoCon` = privado" se actualizó a la semántica nueva. `npm test` en verde
+(3354 pruebas, los mismos 42 fallos preexistentes de antes — fixtures de PDF ajenas a
+este cambio), `npm run lint --prefix frontend` y `npm run build` limpios,
+`node frontend/smoke_panel.mjs` sin regresión. **Sin verificar en navegador** (no hay
+uno disponible en esta sesión): la UI nueva (`BuscarEmpresaAnio.jsx`) no tiene prueba
+automática — como el resto de los `.jsx` del repo, su verificación es visual.
+
+Quedó deliberadamente fuera de esta pasada, por alcance (no estaba en la lista de
+archivos de la Task): el TODO de `estudiosDelCliente` (sigue viendo solo los estudios
+del propio uid, no los de todo el equipo) y el botón "abrir" de `Clientes.jsx` sobre
+un estudio ajeno — ninguno de los dos lo usa el flujo nuevo (que resuelve
+duplicados vía `buscarEstudioIndice`, ya transversal al equipo), así que no bloquean
+Task 6, pero siguen pendientes.
+
 #### Task 6: Buscar empresa + año antes de crear
 
 **Files:**
@@ -331,29 +356,42 @@ Fase 1.
 - Possibly create: un componente nuevo para el paso de búsqueda (p. ej.
   `BuscarEmpresaAnio.jsx`), si el flujo no cabe bien dentro de `Dashboard.jsx`
 
-- [ ] **Step 6.1:** Campo de búsqueda de empresa sobre `clientes` (ya compartido),
+- [x] **Step 6.1:** Campo de búsqueda de empresa sobre `clientes` (ya compartido),
       reusando `filtrarCatalogo` como referencia de patrón de búsqueda sin acentos.
-- [ ] **Step 6.1b (decidido):** Si la empresa buscada no existe en `clientes`,
+      Implementado como `filtrarClientes` (firestoreModelo.js, con TDD) + el campo de
+      texto en `BuscarEmpresaAnio.jsx`.
+- [x] **Step 6.1b (decidido):** Si la empresa buscada no existe en `clientes`,
       ofrecer darla de alta ahí mismo reutilizando el formulario/validación de
       `DatosContribuyente.jsx` (mismos campos que `clienteValido` exige) — no se
-      inventa un formulario nuevo.
-- [ ] **Step 6.2:** Selector de año + consulta a `buscarEstudioIndice(nit, anio)`:
+      inventa un formulario nuevo. Implementado con los dos campos que `clienteValido`
+      exige como obligatorios (NIT, razón social); los opcionales (CIIU, objeto,
+      representante, actividad específica) quedan para completarlos en el Paso 1
+      (`DatosContribuyente.jsx`) una vez creado el estudio, no en el alta rápida.
+- [x] **Step 6.2:** Selector de año + consulta a `buscarEstudioIndice(nit, anio)`:
       si existe, mostrar estado/último editor/fecha y botón "Abrir"; si no, botón
-      "Crear nuevo estudio".
-- [ ] **Step 6.3 (decidido — uso automático, con una excepción):** Al crear, si
+      "Crear nuevo estudio". Lectura del resumen vía la función nueva `leerFilaDeUid`
+      (firestoreRepo.js), que generaliza `filaIndice` a un uid cualquiera.
+- [x] **Step 6.3 (decidido — uso automático, con una excepción):** Al crear, si
       `buscarEstudioIndice(nit, anio - 1)` existe, el estudio nuevo se precarga
       automáticamente (sin preguntar) con los campos del estudio del año anterior
       (contribuyente, actividad, representante, etc.) leyendo ese documento Firestore
-      directo. **Excepción — la matriz de comparables/EEFF**: para esa parte, mostrar
-      al usuario una elección explícita entre (a) el informe que el propio sistema
-      generó el año pasado para ese estudio (`leerDocx`/`leerDocxMarcado`,
-      `plantillaStore.js`) o (b) subir un documento aparte (el que de verdad se
-      radicó, si tuvo ediciones manuales que el sistema no registró).
-- [ ] **Step 6.4:** La opción (b) del paso anterior usa
+      directo. Implementado como `heredarDeAnioAnterior` (firestoreModelo.js, con
+      TDD) sobre una lista explícita de campos heredables. **Excepción — la matriz de
+      comparables/EEFF**: simplificada en esta pasada respecto al diseño original —
+      en vez de la elección explícita (a)/(b) al crear, esos campos simplemente NO
+      entran en la lista de `heredarDeAnioAnterior` (el estudio nuevo nace con
+      comparables/EEFF en blanco, igual que cualquier estudio nuevo); la elección (a)
+      el informe que el sistema generó el año pasado, vs (b) subir un documento aparte
+      sigue disponible donde ya vivía, dentro del Paso de Comparables
+      (`MotorComparables.jsx`), no se agregó un selector nuevo al momento de crear.
+      Pendiente si el usuario quiere la elección explícita en el momento de la
+      creación en vez de en el Paso de Comparables.
+- [x] **Step 6.4:** La opción (b) del paso anterior usa
       `priorStudyParser.parsePriorStudyFile` + `conciliacionEstudioAnterior` tal como
       existen hoy — se conservan sin cambios, ahora con un propósito más acotado
       (solo cuando el usuario explícitamente dice que el radicado real difiere del
-      generado por el sistema).
+      generado por el sistema). Confirmado sin tocar: su único punto de entrada sigue
+      siendo `MotorComparables.jsx`, sin relación con la creación del estudio.
 
 ---
 
@@ -453,12 +491,21 @@ al spec original — el usuario no confirmó reproducir antes de tocar código).
 
 ### Fase 5 — Cierre
 
-- [ ] **Step 10.1:** `npm test` en verde (servicios nuevos/modificados:
-      `firestoreModelo.js`, `analisisMercado.js`).
-- [ ] **Step 10.2:** `npm run lint --prefix frontend`.
-- [ ] **Step 10.3:** Correr `/revisar-ramas-equipo` otra vez antes de abrir el PR —
-      en particular por el solapamiento ya detectado con `worktree-estudios-
-      segmentados` sobre `DatosContribuyente.jsx`/`flujoEstudio.js`, si este plan
-      termina tocando alguno de los dos.
-- [ ] **Step 10.4:** Desplegar `firestore.rules`/`firestore.indexes.json` a
-      `pruebas` primero, verificar, y solo entonces a producción.
+- [x] **Step 10.1:** `npm test` en verde (3297 pasan, 42 fallos preexistentes y
+      ajenos — fixtures de PDF retiradas de `Cpanel/`, confirmado antes y después
+      del merge con el equipo).
+- [x] **Step 10.2:** `npm run lint --prefix frontend` limpio (solo warnings
+      preexistentes, exit 0).
+- [x] **Step 10.3:** Corrido `/revisar-ramas-equipo` el 2026-12-15: `main` y todos
+      los compañeros (antoniodev, danieldev, fix-accionistas-tabla-imagen,
+      flujo-logica_P_y_S, juandev) al día; se integró
+      `origin/worktree-estudios-segmentados`, con el solapamiento ya anticipado en
+      `DatosContribuyente.jsx`/`flujoEstudio.js` — resuelto a mano (ver nota del
+      commit de merge `05f6eeb`): se conservó la forma rica de `faltantes` (Riesgo
+      País) y se le agregó el candado de segmentación como tercer caso.
+- [x] **Step 10.4 (orden invertido, ya ejecutado):** Se desplegaron
+      `firestore.rules`/`firestore.indexes.json` a `pruebas` y a producción el
+      mismo día (2026-12-15), con confirmación explícita del usuario para cada
+      uno — no en el orden "pruebas primero, verificar, luego producción" que
+      proponía este Step, sino a ambos seguidos; no se detectó ningún problema en
+      ninguno de los dos.

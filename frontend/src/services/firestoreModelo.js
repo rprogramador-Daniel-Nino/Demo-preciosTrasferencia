@@ -224,24 +224,39 @@ export function normalizarCorreo(correo) {
 }
 
 /* ── roles de acceso ──
-   Quedan solo para `leerEstudioCompartido`/`guardarEstudioCompartido`
-   (firestoreRepo.js), que abren el estudio de otro consultor directamente por su
-   `uid` — p. ej. al restaurar la sesión de quien lo tenía abierto así antes del
-   2026-12-14. El opt-in que las alimentaba (`CompartirEstudio.jsx`,
+   Usadas por `leerEstudioCompartido`/`guardarEstudioCompartido` (firestoreRepo.js),
+   que abren el estudio de otro consultor directamente por su `uid` — tanto para la
+   bandeja de Fase 2 (abrir el estudio de un compañero) como para restaurar la sesión
+   de quien lo tenía abierto así antes del 2026-12-14. El opt-in que alimentaba
+   `compartidoCon`/`editores` (`CompartirEstudio.jsx`,
    `aplicarAcceso`/`agregarCompartido`/`quitarCompartido`/`esRolValido`/
    `esCorreoCompartible`) se retiró ese día: con estudios compartidos entre todo el
-   equipo, cualquier `esMiembro()` ya tiene acceso y no hay nada que conceder. Dos
-   niveles y no uno porque un documento guardado antes del retiro puede traer
-   `editores` como subconjunto de `compartidoCon`, y `rolEnEstudio` todavía necesita
-   distinguirlos para no tratar a un simple habilitado como si pudiera escribir. */
+   equipo, cualquier `esMiembro()` ya tiene acceso y no hay nada que conceder — por
+   eso `rolEnEstudio` resuelve ROL_EDITOR por defecto en cuanto `compartidoCon` está
+   ausente (la inmensa mayoría de los documentos). Los dos niveles sobreviven solo
+   para el puñado de documentos que SÍ traen esa lista legada: ahí `editores` sigue
+   siendo un subconjunto de `compartidoCon`, y hay que distinguirlos para no tratar a
+   un simple habilitado como si pudiera escribir. */
 export const ROL_LECTOR = 'lector';
 export const ROL_EDITOR = 'editor';
 
-/** Rol de un correo en un estudio, o null si no tiene acceso concedido. */
+/**
+ * Rol de un correo en un estudio, o null si no tiene acceso concedido.
+ *
+ * `compartidoCon` ausente (no `[]`: `docEstudio` solo escribe el campo si tiene
+ * contenido) significa que el documento nunca pasó por el opt-in retirado el
+ * 2026-12-14 — es la inmensa mayoría de los estudios desde esa fecha, incluido
+ * todo lo que crea Fase 2 — y bajo la política vigente eso es acceso de edición
+ * pleno, no ausencia de acceso: todo esMiembro() ya puede editar cualquier
+ * estudio (`firestore.rules`). Solo un documento que SÍ trae `compartidoCon`
+ * (quedó de antes del retiro) sigue resolviendo el nivel con la lista legada.
+ */
 export function rolEnEstudio(datos, correo) {
   const limpio = normalizarCorreo(correo);
   if (!limpio) return null;
-  const habilitados = ((datos && datos.compartidoCon) || []).map(normalizarCorreo);
+  const compartidoCon = datos && datos.compartidoCon;
+  if (compartidoCon === undefined) return ROL_EDITOR;
+  const habilitados = compartidoCon.map(normalizarCorreo);
   if (!habilitados.includes(limpio)) return null;
   const editores = ((datos && datos.editores) || []).map(normalizarCorreo);
   return editores.includes(limpio) ? ROL_EDITOR : ROL_LECTOR;
@@ -837,6 +852,49 @@ export function filtrarCatalogo(items, { texto = '', anio = null } = {}) {
       .toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
     return pajar.includes(aguja);
   });
+}
+
+/**
+ * Filtra el catálogo de `clientes` (contribuyentes, no comparables) por texto libre
+ * sobre razón social o NIT — mismo patrón sin acentos y sin mayúsculas que
+ * `filtrarCatalogo`, para la búsqueda de empresa de la bandeja (Fase 2, Cambio 2).
+ */
+export function filtrarClientes(clientes, texto = '') {
+  const aguja = String(texto || '')
+    .trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (!aguja) return [...(clientes || [])];
+  return (clientes || []).filter((c) => {
+    if (!c) return false;
+    const pajar = [c.razonSocial, c.nit]
+      .map((v) => String(v || '')).join(' ')
+      .toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    return pajar.includes(aguja);
+  });
+}
+
+/* Los mismos campos que edita DatosContribuyente.jsx (contribuyente, vinculado,
+   actividad) — nunca la matriz de comparables/EEFF ni el estado del flujo (`etapaMaxima`,
+   `estado`, `finalizado`): el spec pide mostrar una elección explícita para esa parte,
+   no heredarla en silencio, así que simplemente no entra en esta lista. `ent`/`nit`/`anio`
+   tampoco: los pone quien crea el estudio (vienen de la búsqueda, no del año anterior). */
+const CAMPOS_HEREDABLES_ANIO_ANTERIOR = [
+  'ciiu', 'objeto', 'representante', 'actividad_especifica',
+  'tipo_estudio', 'vinc', 'pais_vinc', 'vinc_id', 'vinc_tipo',
+];
+
+/**
+ * Al crear un estudio cuando ya existe uno del año anterior para la misma empresa
+ * (Step 6.3 del plan), este es el parche que se fusiona sobre `estudioEnBlanco()`:
+ * datos del contribuyente y del vinculado, nunca cifras ni comparables.
+ */
+export function heredarDeAnioAnterior(datosAnioAnterior) {
+  const previo = datosAnioAnterior || {};
+  const heredado = {};
+  CAMPOS_HEREDABLES_ANIO_ANTERIOR.forEach((campo) => {
+    const valor = previo[campo];
+    if (valor !== undefined && valor !== null && valor !== '') heredado[campo] = valor;
+  });
+  return heredado;
 }
 
 /**

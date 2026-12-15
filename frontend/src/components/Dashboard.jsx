@@ -13,7 +13,7 @@ import BandejaEstudios from './BandejaEstudios';
    todos los estudios igual, así que no hay una lista aparte de "lo que me
    compartieron"— y borrar quedó cerrado para todos en `firestore.rules`
    (`allow delete: if false`), así que ya no hay botón que ofrecer. */
-export default function Dashboard({ indice = [], selectStudy, newStudy, duplicateStudy }) {
+export default function Dashboard({ indice = [], selectStudy, abrirBusqueda, duplicateStudy }) {
   const [search, setSearch] = useState('');
 
   const studies = [...indice].sort((a, b) => (b.updated || 0) - (a.updated || 0));
@@ -40,7 +40,7 @@ export default function Dashboard({ indice = [], selectStudy, newStudy, duplicat
 
         </div>
         <button
-          onClick={() => newStudy()}
+          onClick={() => abrirBusqueda()}
           className="flex items-center gap-2 bg-[#0FA3A1] hover:bg-[#0B7C7A] text-white rounded-lg px-4 py-2 text-sm font-semibold transition-colors shadow-sm cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#09090b]"
         >
           <Plus className="w-4 h-4" />

@@ -10,6 +10,7 @@ import ReporteGenerador from './components/ReporteGenerador';
 import Acceso from './components/Acceso';
 import Clientes from './components/Clientes';
 import CatalogoHistorico from './components/CatalogoHistorico';
+import BuscarEmpresaAnio from './components/BuscarEmpresaAnio';
 import ChatFlotante from './components/chat/ChatFlotante';
 import { guardarJSON } from './services/persistenciaLocal';
 import { observarSesion, cerrarSesion } from './services/sesion';
@@ -17,7 +18,7 @@ import {
   usuarioDeSesion, guardarEstudio, leerEstudio, listarEstudios,
   guardarCliente, migrarDesdeLocalStorage, migrarDesdeRaiz,
   leerEstudioCompartido, guardarEstudioCompartido,
-  leerFilaIndice,
+  leerFilaIndice, crearEstudioConIndice,
 } from './services/firestoreRepo';
 import { separarEstudio, SELLO_ESTUDIO, sonDelEstudio, ROL_EDITOR } from './services/firestoreModelo';
 import {
@@ -86,6 +87,9 @@ export default function App() {
      ni borra ese recuerdo: en el primer render no hay estudio abierto todavía y el guardado
      lo interpretaba como «cerró el estudio», borrándolo antes de poder leerlo. */
   const [restauracionIntentada, setRestauracionIntentada] = useState(false);
+
+  /* Panel de "buscar empresa + año antes de crear" (BuscarEmpresaAnio.jsx, Fase 2). */
+  const [busquedaAbierta, setBusquedaAbierta] = useState(false);
 
   const [usuario, setUsuario] = useState(null);
   const [cargandoSesion, setCargandoSesion] = useState(true);
@@ -655,19 +659,25 @@ export default function App() {
     pli: 'MO', useadj: false, prime: '7.37', comparables: [], cmode: 'all',
   });
 
+  /* Crea garantizando unicidad empresa+año (`crearEstudioConIndice`, Fase 2): si ya
+     existe un estudio de esa empresa+año —de cualquier consultor— no se escribe nada
+     y se avisa, en vez de duplicar silenciosamente lo que `guardarEstudio` habría
+     hecho. Devuelve `false` cuando no creó por ese motivo, para que quien llama (la
+     bandeja de búsqueda) pueda ofrecer "Abrir" en su lugar. */
   const crearEstudio = async (datos) => {
     const newId = 'study_' + Date.now();
     try {
-      await guardarEstudio(newId, datos, usuario);
+      const resultado = await crearEstudioConIndice(newId, datos, usuario);
+      if (resultado.error === 'ya existe') return false;
       abrirEstudio({ id: newId, datos: { ...datos, [SELLO_ESTUDIO]: newId }, tab: 'contribuyente' });
       await refrescarIndice();
+      return true;
     } catch (err) {
       console.error('[estudios] no se pudo crear', err);
       setAvisoSesion('No se pudo crear el estudio: ' + (err && err.message ? err.message : 'error desconocido'));
+      return false;
     }
   };
-
-  const newStudy = () => crearEstudio(estudioEnBlanco());
 
   /* Estudio nuevo con los datos del contribuyente ya diligenciados. El año arranca en
      el actual: lo habitual es que el estudio que falta sea el del año siguiente al
@@ -681,6 +691,37 @@ export default function App() {
     representante: cliente.representante || '',
     actividad_especifica: cliente.actividadEspecifica || '',
   });
+
+  /* Flujo de la bandeja de búsqueda (`BuscarEmpresaAnio.jsx`, Fase 2 Task 6): el
+     componente ya resolvió empresa, año y —si hay estudio del año anterior— el parche
+     de campos heredados; aquí solo se arma el estudio y se crea. */
+  const crearEstudioDesdeBusqueda = async ({ cliente, anio, heredado }) => {
+    const ok = await crearEstudio({
+      ...estudioEnBlanco(),
+      anio,
+      ent: cliente.razonSocial || '',
+      nit: cliente.nit || '',
+      ciiu: cliente.ciiu || '',
+      objeto: cliente.objeto || '',
+      representante: cliente.representante || '',
+      actividad_especifica: cliente.actividadEspecifica || '',
+      ...heredado,
+    });
+    if (ok) setBusquedaAbierta(false);
+    return ok;
+  };
+
+  /* Abrir lo que encontró la bandeja de búsqueda: propio (selectStudy, ya en el
+     índice local) o de un compañero (abrirCompartido, que lee directo de su uid). */
+  const abrirEstudioDesdeBusqueda = (fila) => {
+    if (!fila) return;
+    setBusquedaAbierta(false);
+    if (fila.uid && fila.uid !== (usuario && usuario.uid)) {
+      abrirCompartido({ duenoUid: fila.uid, id: fila.id, duenoNombre: fila.actualizadoPorNombre });
+    } else {
+      selectStudy(fila.id);
+    }
+  };
 
   const duplicateStudy = async (id) => {
     try {
@@ -924,10 +965,19 @@ export default function App() {
         <Dashboard
           indice={indice}
           selectStudy={selectStudy}
-          newStudy={newStudy}
+          abrirBusqueda={() => setBusquedaAbierta(true)}
           duplicateStudy={duplicateStudy}
         />
       ))}
+
+      {busquedaAbierta && (
+        <BuscarEmpresaAnio
+          usuario={usuario}
+          alCerrar={() => setBusquedaAbierta(false)}
+          onCrear={crearEstudioDesdeBusqueda}
+          onAbrir={abrirEstudioDesdeBusqueda}
+        />
+      )}
 
       {/* Vistas de la base compartida: no dependen de tener un estudio abierto. */}
       {activeTab === 'clientes' && (

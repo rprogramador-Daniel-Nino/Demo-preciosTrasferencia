@@ -8,6 +8,7 @@ import {
   estudiosPorMigrar, aNumero, CAMPOS_SOLO_LOCALES, SELLO_ESTUDIO, sonDelEstudio, TOPE_APARICIONES,
   comparablesConEeffReutilizable, aplicarEeffGuardadoEnFila,
   aniosDelCatalogo, filtrarCatalogo, catalogoAComparablesPrevias,
+  filtrarClientes, heredarDeAnioAnterior,
   pesoAproximado, camposMasPesados, verificarTamano, TOPE_DOCUMENTO,
   normalizarCorreo, rastroPropio,
   ROL_LECTOR, ROL_EDITOR, rolEnEstudio, puedeEditarEstudio,
@@ -436,7 +437,13 @@ test('rolEnEstudio distingue quién consulta, quién edita y quién no entra', (
   assert.strictEqual(rolEnEstudio(datos, JUAN), ROL_LECTOR);
   assert.strictEqual(rolEnEstudio(datos, DANIEL), ROL_EDITOR);
   assert.strictEqual(rolEnEstudio(datos, 'ajeno@' + DOM), null);
-  assert.strictEqual(rolEnEstudio({}, JUAN), null, 'un estudio privado no da acceso a nadie');
+});
+
+test('rolEnEstudio: sin compartidoCon (todo estudio desde el 2026-12-14) cualquier miembro edita', () => {
+  /* Ya no hay estudios privados: `compartidoCon` ausente no es un candado, es la
+     ausencia de la restricción legada que CompartirEstudio.jsx dejó de escribir. */
+  assert.strictEqual(rolEnEstudio({}, JUAN), ROL_EDITOR);
+  assert.strictEqual(rolEnEstudio({ ent: 'Acme' }, DANIEL), ROL_EDITOR);
 });
 
 test('rolEnEstudio compara sin distinguir mayúsculas, como las reglas', () => {
@@ -801,6 +808,76 @@ test('catalogoAComparablesPrevias entrega la forma que espera el motor', () => {
   const previas = catalogoAComparablesPrevias(CATALOGO);
   assert.deepStrictEqual(previas[0], { name: 'Acme Corp', pais: 'Estados Unidos', actividad: 'desarrollo de software' });
   assert.strictEqual(catalogoAComparablesPrevias([{ pais: 'X' }]).length, 0, 'sin razón social no sirve para continuidad');
+});
+
+/* ══════ bandeja (Fase 2, Cambio 2): buscar empresa antes de crear ══════ */
+
+const CLIENTES = [
+  { nit: '900123456', razonSocial: 'Acme Corp S.A.S.' },
+  { nit: '800987654', razonSocial: 'Beta México S.A.' },
+];
+
+test('filtrarClientes busca por razón social sin acentos y sin distinguir mayúsculas', () => {
+  assert.deepStrictEqual(filtrarClientes(CLIENTES, 'mexico').map((c) => c.razonSocial), ['Beta México S.A.']);
+  assert.deepStrictEqual(filtrarClientes(CLIENTES, 'ACME').map((c) => c.razonSocial), ['Acme Corp S.A.S.']);
+});
+
+test('filtrarClientes busca también por NIT', () => {
+  assert.deepStrictEqual(filtrarClientes(CLIENTES, '900123456').map((c) => c.nit), ['900123456']);
+});
+
+test('filtrarClientes sin texto devuelve todo el catálogo', () => {
+  assert.strictEqual(filtrarClientes(CLIENTES, '').length, 2);
+  assert.strictEqual(filtrarClientes(CLIENTES).length, 2);
+});
+
+test('filtrarClientes con una lista vacía o indefinida no revienta', () => {
+  assert.deepStrictEqual(filtrarClientes([], 'acme'), []);
+  assert.deepStrictEqual(filtrarClientes(undefined, 'acme'), []);
+});
+
+/* `heredarDeAnioAnterior` copia los campos del contribuyente (Step 6.3 del plan),
+   nunca la matriz de comparables/EEFF: esa parte queda igual que un estudio en
+   blanco, a propósito, para que nadie la dé por buena sin mirarla. */
+const ESTUDIO_ANIO_ANTERIOR = {
+  ent: 'Acme Corp S.A.S.', nit: '900123456', anio: 2024,
+  ciiu: '6201', objeto: 'Desarrollo de software', representante: 'Juan Pérez',
+  actividad_especifica: 'Desarrollo de videojuegos', tipo_estudio: 'estandar',
+  vinc: 'Acme Holding Inc', pais_vinc: 'Estados Unidos', vinc_id: '12-3456789', vinc_tipo: 'Matriz',
+  comparables: [{ name: 'Otra SA' }], t_s: '1000', t_op: '100', monto_operacion: 1000,
+  etapaMaxima: 6, estado: 'finalizado', finalizado: true,
+};
+
+test('heredarDeAnioAnterior copia los campos del contribuyente', () => {
+  const heredado = heredarDeAnioAnterior(ESTUDIO_ANIO_ANTERIOR);
+  assert.strictEqual(heredado.ciiu, '6201');
+  assert.strictEqual(heredado.objeto, 'Desarrollo de software');
+  assert.strictEqual(heredado.representante, 'Juan Pérez');
+  assert.strictEqual(heredado.actividad_especifica, 'Desarrollo de videojuegos');
+  assert.strictEqual(heredado.tipo_estudio, 'estandar');
+  assert.strictEqual(heredado.vinc, 'Acme Holding Inc');
+  assert.strictEqual(heredado.pais_vinc, 'Estados Unidos');
+  assert.strictEqual(heredado.vinc_id, '12-3456789');
+  assert.strictEqual(heredado.vinc_tipo, 'Matriz');
+});
+
+test('heredarDeAnioAnterior nunca copia la matriz de comparables/EEFF ni el estado del flujo', () => {
+  const heredado = heredarDeAnioAnterior(ESTUDIO_ANIO_ANTERIOR);
+  assert.strictEqual(heredado.comparables, undefined);
+  assert.strictEqual(heredado.t_s, undefined);
+  assert.strictEqual(heredado.t_op, undefined);
+  assert.strictEqual(heredado.monto_operacion, undefined);
+  assert.strictEqual(heredado.etapaMaxima, undefined);
+  assert.strictEqual(heredado.estado, undefined);
+  assert.strictEqual(heredado.finalizado, undefined);
+  assert.strictEqual(heredado.ent, undefined, 'ent/nit/anio los pone quien crea, no la herencia');
+  assert.strictEqual(heredado.anio, undefined);
+});
+
+test('heredarDeAnioAnterior no copia campos vacíos ni sin estudio previo', () => {
+  assert.deepStrictEqual(heredarDeAnioAnterior({ ciiu: '', objeto: null }), {});
+  assert.deepStrictEqual(heredarDeAnioAnterior(null), {});
+  assert.deepStrictEqual(heredarDeAnioAnterior(undefined), {});
 });
 
 /* ══════ migración al espacio privado ══════

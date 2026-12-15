@@ -367,6 +367,20 @@ export async function leerFilaIndice(id, usuario) {
   return filaIndice(id, datos);
 }
 
+/**
+ * Fila del índice de un estudio de un `uid` cualquiera, no solo el propio — lo que
+ * necesita la bandeja de búsqueda (Fase 2, Task 6) para mostrar «estado/último
+ * editor/fecha» antes de abrir: `buscarEstudioIndice` solo da `{uid, estudioId}`, sin
+ * campos para mostrar. No recuerda rastro de creación: es una consulta de solo
+ * lectura, no el preámbulo de un guardado.
+ */
+export async function leerFilaDeUid(uid, id) {
+  if (!uid || !id) return null;
+  const instantanea = await getDoc(doc(db, 'usuarios', uid, ESTUDIOS, id));
+  if (!instantanea.exists()) return null;
+  return { ...filaIndice(id, instantanea.data()), uid };
+}
+
 /* ══════════════════════ chat del asistente (por estudio) ══════════════════════ */
 
 /** Hilos de chat de un estudio, del más reciente al más antiguo. */
