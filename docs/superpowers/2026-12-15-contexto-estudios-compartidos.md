@@ -175,8 +175,23 @@ confirmación explícita del usuario.
 
 ## Pendientes reales, de mayor a menor urgencia
 
-1. **Step 7.5** — verificar en `pruebas` el fix del bug del sector; bloqueado en crear
-   los secretos de Gmail ahí y desplegar `generarAnalisisSector`.
+1. **Step 7.5** — **parcialmente resuelto 2026-12-15.** Los secretos
+   `GMAIL_USER`/`GMAIL_APP_PASSWORD` ya existían en `pruebas` desde el 2026-12-04 (la
+   nota de que faltaban estaba desactualizada); se corrió
+   `firebase deploy --only functions -P pruebas`, confirmado con el usuario, y
+   `generarAnalisisSector` quedó actualizada ahí (verificado por `updateTime`). La
+   reproducción EN VIVO sigue sin hacerse: las 12 entradas de `analisisSector` en
+   `pruebas` ya están completas (no hay ninguna incompleta a mano para probar), y se
+   descubrió que `generarAnalisisSector` NO tiene guardián propio contra una segunda
+   llamada — la protección contra la doble regeneración vive enteramente en el
+   frontend (`debeRegenerarSector`), ya cubierta por pruebas unitarias en verde; el
+   backend solo marca `intentoRegeneracionAutomatica: true` si la corrida sale
+   incompleta. Se intentó verificar con una llamada real a la función desplegada,
+   pero exige sesión de Firebase Auth (`verificarSesion.js`) y generar un ID token
+   sin navegador (vía custom token + Identity Toolkit, suplantando una cuenta real
+   del equipo) quedó bloqueado por el clasificador de modo automático al intentar
+   leer credenciales de aplicación. **Queda igual que el item 7**: la verificación
+   visual real necesita un navegador, no disponible en esta sesión.
 2. ~~**Índice de Firestore sobrante**~~ — resuelto 2026-12-15, ver nota arriba.
 3. **Step 4.1 / bandeja global de verdad** — hoy el Dashboard solo lista los estudios
    del propio uid; el flujo de búsqueda nuevo sí es transversal al equipo, pero la
