@@ -27,7 +27,7 @@ function Badge({ info }) {
    con el mismo header+contador+chevron, así que se factoriza en vez de triplicar el
    JSX de la tabla dentro de Dashboard.jsx. */
 export default function BandejaEstudios({
-  titulo, estudios, abiertoPorDefecto = true, selectStudy, duplicateStudy,
+  titulo, estudios, abiertoPorDefecto = true, onAbrir, duplicateStudy, miUid,
 }) {
   const [abierto, setAbierto] = useState(abiertoPorDefecto);
 
@@ -74,9 +74,9 @@ export default function BandejaEstudios({
                   return (
                     <tr
                       key={study.id}
-                      onClick={() => selectStudy(study.id)}
+                      onClick={() => onAbrir(study)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectStudy(study.id); }
+                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onAbrir(study); }
                       }}
                       role="button"
                       tabIndex={0}
@@ -92,7 +92,14 @@ export default function BandejaEstudios({
                       >
                         {study.id}
                       </td>
-                      <td className="py-3 px-4 font-medium text-zinc-900 dark:text-zinc-100">{study.ent}</td>
+                      <td className="py-3 px-4 font-medium text-zinc-900 dark:text-zinc-100">
+                        {study.ent}
+                        {study.uid && study.uid !== miUid && (
+                          <div className="text-[11px] font-normal text-zinc-400">
+                            de {study.actualizadoPorNombre || 'otro consultor'}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400 font-mono text-xs">{study.nit}</td>
                       <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400">{study.anio}</td>
                       <td className="py-3 px-4"><Badge info={tipo} /></td>
@@ -113,13 +120,15 @@ export default function BandejaEstudios({
                           botón que las reglas van a rechazar siempre solo confundiría. */}
                       <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-center gap-2">
-                          <button
-                            onClick={() => duplicateStudy(study.id)}
-                            title="Duplicar"
-                            className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 hover:text-zinc-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
-                          >
-                            <Copy className="w-4 h-4" />
-                          </button>
+                          {(!study.uid || study.uid === miUid) && (
+                            <button
+                              onClick={() => duplicateStudy(study.id)}
+                              title="Duplicar"
+                              className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 hover:text-zinc-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
+                            >
+                              <Copy className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
