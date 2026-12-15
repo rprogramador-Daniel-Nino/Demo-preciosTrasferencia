@@ -23,7 +23,7 @@
       social letra por letra serían veinte escrituras del mismo documento. */
 
 import {
-  doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, collectionGroup, query,
+  doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query,
   orderBy, where, limit, serverTimestamp, runTransaction,
 } from 'firebase/firestore';
 import { db } from './firebase';
@@ -430,65 +430,6 @@ export async function renombrarChat(usuario, estudioId, chatId, tituloNuevo) {
     actualizadoPor: uidDe(usuario),
     actualizadoEn: serverTimestamp(),
   });
-}
-
-/**
- * Estudios que otras personas compartieron con quien está en sesión.
- *
- * Va por grupo de colecciones porque están dentro del espacio de cada dueño y aquí no
- * se sabe de quién: la consulta recorre todas las subcolecciones `estudios` y las
- * reglas solo devuelven aquellas cuya lista incluye el correo del solicitante.
- */
-export async function listarEstudiosCompartidosConmigo(usuario, tope = 100) {
-  const correo = String((usuario && usuario.correo) || '').toLowerCase();
-  if (!correo) return [];
-  try {
-    /* El `orderBy` no es solo presentación: junto con `array-contains` es lo que hace
-       que la consulta use el índice de grupo declarado en firestore.indexes.json. Sin
-       ordenar haría falta además un índice de campo único con ámbito de grupo, que es
-       otro despliegue. Y de paso los más recientes quedan arriba. */
-    const consulta = query(
-      collectionGroup(db, ESTUDIOS),
-      where('compartidoCon', 'array-contains', correo),
-      orderBy('actualizadoEn', 'desc'),
-      limit(tope)
-    );
-    const instantanea = await getDocs(consulta);
-    return instantanea.docs.map(d => {
-      const datos = d.data();
-      return {
-        id: d.id,
-        /* El uid del dueño sale de la ruta: usuarios/{uid}/estudios/{id} */
-        duenoUid: d.ref.parent.parent ? d.ref.parent.parent.id : '',
-        ent: datos.ent || 'Sin razón social',
-        nit: datos.nit || '—',
-        anio: datos.anio || '—',
-        duenoNombre: datos.creadoPorNombre || '',
-        /* Con qué nivel me lo compartieron. El tablero lo anuncia antes de abrirlo: si
-           solo se supiera al entrar, el consultor no sabría si puede trabajar ahí. */
-        rol: rolEnEstudio(datos, correo),
-        monto: montoOperacion(datos.datos) || 0,
-        updated: datos.actualizadoEn ? datos.actualizadoEn.toMillis() : 0,
-      };
-    });
-  } catch (err) {
-    /* Se relanza con el motivo traducido para que la pantalla lo diga: los dos fallos
-       posibles se arreglan con un despliegue distinto, y «no se pudieron leer» a secas
-       obliga a abrir la consola para averiguar cuál. */
-    if (esSinPermiso(err)) {
-      throw new Error(
-        'Las reglas todavía no permiten la consulta de estudios compartidos. ' +
-        'Hay que desplegar firestore.rules.'
-      );
-    }
-    if (err && err.code === 'failed-precondition') {
-      throw new Error(
-        'Falta el índice de grupo de colecciones para los estudios compartidos. ' +
-        'Hay que desplegar firestore.indexes.json.'
-      );
-    }
-    throw err;
-  }
 }
 
 /**
