@@ -59,12 +59,10 @@ rules_version = '2';
 //    registro de `clientes`/`comparablesHistoricas`/`eeffComparables`: es una decisión
 //    deliberada del 2026-12-14, no una limitación técnica. Una papelera lógica con un
 //    rol de administrador queda para una fase futura, fuera de este cambio.
-// 4. La ruta raíz `estudios/{estudioId}` (sin `usuarios/{uid}/` delante) queda como
-//    zona de solo lectura y borrado del propio creador: es el resto por migrar del
-//    modelo compartido anterior a 2026-08-03, y `estudios` no vuelve a esa forma —se
-//    queda en `usuarios/{uid}/estudios/{id}`—, así que esta regla no se retira cuando
-//    se retiren las de `clientes`/`comparablesHistoricas`/`eeffComparables` en la raíz
-//    (esas SÍ son ahora la forma permanente, no un resto de migración).
+// 4. La regla de collection-group `/{path=**}/estudios/{estudioId}` (ver abajo) da
+//    lectura a cualquier miembro sobre todos los `estudios`, incluida la ruta raíz
+//    `estudios/{estudioId}` heredada del modelo anterior a 2026-08-03. Nadie puede
+//    escribir ni borrar por esa vía.
 
 service cloud.firestore {
   match /databases/{database}/documents {
