@@ -23,7 +23,7 @@
       social letra por letra serían veinte escrituras del mismo documento. */
 
 import {
-  doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, query,
+  doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, collectionGroup, query,
   orderBy, where, limit, serverTimestamp, runTransaction,
 } from 'firebase/firestore';
 import { db } from './firebase';
@@ -350,6 +350,28 @@ export async function listarEstudios(usuario, tope = 200) {
     const datos = d.data();
     recordarMeta(uid, ESTUDIOS, d.id, datos);
     return filaIndice(d.id, datos);
+  });
+}
+
+/** Índice para el tablero: los estudios de TODO el equipo (2026-12-15, Step 4.1).
+ *  `collectionGroup` porque no se conoce de antemano el uid de cada estudio — por
+ *  eso hace falta su propio índice compuesto (`firestore.indexes.json`) y su propia
+ *  regla de lectura (`match /{path=**}/estudios/{estudioId}` en `firestore.rules`,
+ *  sin la cual Firestore rechaza la consulta entera, no documento por documento). */
+export async function listarEstudiosGlobal(tope = 200) {
+  const consulta = query(collectionGroup(db, ESTUDIOS), orderBy('actualizadoEn', 'desc'), limit(tope));
+  const instantanea = await getDocs(consulta);
+  return instantanea.docs.map(d => {
+    const datos = d.data();
+    const uid = d.ref.parent.parent ? d.ref.parent.parent.id : '';
+    /* Mismo precalentamiento de caché que ya hace `listarEstudios` para lo propio:
+       sin esto, el primer autoguardado de cualquier estudio propio tras abrir el
+       Dashboard gastaba un `getDoc` extra en `metaPrevia()` que antes evitaba. Se
+       recuerda para TODAS las filas, no solo las del uid en sesión: no cuesta nada
+       extra (el documento ya se leyó) y de paso adelanta lo que `leerEstudioCompartido`
+       volvería a recordar si luego se abre un estudio ajeno desde esta misma tabla. */
+    if (uid) recordarMeta(uid, ESTUDIOS, d.id, datos);
+    return { ...filaIndice(d.id, datos), uid };
   });
 }
 
