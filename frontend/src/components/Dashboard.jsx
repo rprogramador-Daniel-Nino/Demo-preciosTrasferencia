@@ -13,23 +13,26 @@ import BandejaEstudios from './BandejaEstudios';
    todos los estudios igual, así que no hay una lista aparte de "lo que me
    compartieron"— y borrar quedó cerrado para todos en `firestore.rules`
    (`allow delete: if false`), así que ya no hay botón que ofrecer. */
-export default function Dashboard({ indice = [], selectStudy, abrirBusqueda, duplicateStudy }) {
+export default function Dashboard({ indice = [], onAbrir, abrirBusqueda, duplicateStudy, miUid }) {
   const [search, setSearch] = useState('');
+  const [soloMios, setSoloMios] = useState(false);
 
   const studies = [...indice].sort((a, b) => (b.updated || 0) - (a.updated || 0));
 
-  const filteredStudies = studies.filter(s =>
-    String(s.ent || '').toLowerCase().includes(search.toLowerCase()) ||
-    String(s.nit || '').toLowerCase().includes(search.toLowerCase()) ||
-    String(s.anio || '').includes(search)
-  );
+  const filteredStudies = studies
+    .filter(s => !soloMios || s.uid === miUid)
+    .filter(s =>
+      String(s.ent || '').toLowerCase().includes(search.toLowerCase()) ||
+      String(s.nit || '').toLowerCase().includes(search.toLowerCase()) ||
+      String(s.anio || '').includes(search)
+    );
 
   /* La bandeja general no filtra por tipo: un estudio de préstamo o segmentación
      aparece ahí Y en su propia bandeja, no en una sola. */
   const prestamoStudies = filteredStudies.filter(s => (s.tipoEstudio || 'estandar') === 'prestamo');
   const segmentacionStudies = filteredStudies.filter(s => (s.tipoEstudio || 'estandar') === 'segmentacion');
 
-  const totalMonto = studies.reduce((acc, curr) => acc + (curr.monto || 0), 0);
+  const totalMonto = filteredStudies.reduce((acc, curr) => acc + (curr.monto || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -56,7 +59,7 @@ export default function Dashboard({ indice = [], selectStudy, abrirBusqueda, dup
             <FileText className="w-4 h-4 text-[#0FA3A1]" />
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-bold tracking-tight">{studies.length}</span>
+            <span className="text-3xl font-bold tracking-tight">{filteredStudies.length}</span>
             <span className="text-xs text-zinc-500">Registrados</span>
           </div>
         </div>
@@ -78,7 +81,7 @@ export default function Dashboard({ indice = [], selectStudy, abrirBusqueda, dup
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">
-              {studies.length > 0 ? new Date(studies[0].updated).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'N/A'}
+              {filteredStudies.length > 0 ? new Date(filteredStudies[0].updated).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'N/A'}
             </span>
           </div>
         </div>
@@ -96,13 +99,23 @@ export default function Dashboard({ indice = [], selectStudy, abrirBusqueda, dup
             className="w-full bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] pl-9 pr-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100 transition-all"
           />
         </div>
+        <label className="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400 mt-3 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={soloMios}
+            onChange={(e) => setSoloMios(e.target.checked)}
+            className="rounded border-zinc-300 dark:border-zinc-700 text-[#0FA3A1] focus:ring-[#0FA3A1]/50"
+          />
+          Solo mis estudios
+        </label>
       </div>
 
       <BandejaEstudios
         titulo="Todos los estudios"
         estudios={filteredStudies}
         abiertoPorDefecto={true}
-        selectStudy={selectStudy}
+        onAbrir={onAbrir}
+        miUid={miUid}
         duplicateStudy={duplicateStudy}
       />
 
@@ -110,14 +123,16 @@ export default function Dashboard({ indice = [], selectStudy, abrirBusqueda, dup
         titulo="Préstamo"
         estudios={prestamoStudies}
         abiertoPorDefecto={false}
-        selectStudy={selectStudy}
+        onAbrir={onAbrir}
+        miUid={miUid}
         duplicateStudy={duplicateStudy}
       />
       <BandejaEstudios
         titulo="Segmentación"
         estudios={segmentacionStudies}
         abiertoPorDefecto={false}
-        selectStudy={selectStudy}
+        onAbrir={onAbrir}
+        miUid={miUid}
         duplicateStudy={duplicateStudy}
       />
     </div>
