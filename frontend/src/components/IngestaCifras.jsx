@@ -7,6 +7,9 @@ import {
 import {
   verificarEeff, camposAplicables, camposParaLimpiar, candidataParaAprender, utilidadOperacionalDe,
 } from '../services/eeffVerificacion';
+import { leerSegmentadoConRespaldo } from '../services/eeffSegmentacionRespaldo';
+import { verificarEeffSegmentado } from '../services/eeffSegmentacionVerificacion';
+import { parcheAlAplicarSegmento, parcheAlCargarEeffSegmentado } from '../services/flujoEstudio';
 import {
   resolverFaltantesConNotas, aprenderDeLecturaExitosa, aprenderRotuloConfirmado,
 } from '../services/notasEeffOrquestacion';
@@ -66,6 +69,15 @@ const RUBROS_BALANCE_ADICIONALES = CLAVES_RUBROS_BALANCE_ADICIONALES.map(
   (clave) => RUBROS_EXAMINADA.find((r) => r.clave === clave),
 );
 
+/* El allowlist de la segunda carga de un estudio segmentado (caso OFIMIO, 2026-11-27): el
+   EEFF de toda la compañía SOLO alimenta el balance. Nunca `t_s/t_c/t_gastos/t_op` (son del
+   segmento, ya verificados y aplicados por la carga de arriba) ni `t_correcciones`/
+   `t_lecturaEeff`/`t_camposAMano` (son el rastro de ESA otra lectura, no de esta). */
+const CAMPOS_BALANCE_NORMAL = [
+  't_ar', 't_ap', 't_inv', 't_act_curr', 't_ppe', 't_act_tot', 't_activos_detalle',
+  'eeffImages', 't_cash', 't_inv_assoc', 't_tax', 't_intang', 't_dif', 't_act_nocurr',
+];
+
 const CLASE_CASILLA = 'bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100 font-mono';
 
 export default function IngestaCifras({ study, updateStudy }) {
@@ -79,6 +91,30 @@ export default function IngestaCifras({ study, updateStudy }) {
   /* Los estados por campo que la ingesta no pudo resolver ni con la pasada a notas —
      solo se llena cuando hay algo que de verdad merece un popup, no en cada carga. */
   const [popupFaltantes, setPopupFaltantes] = useState(null);
+
+  /* Estado propio de la ingesta SEGMENTADA (tipo_estudio === 'segmentacion'). No comparte
+     estado con la ingesta estándar de arriba porque describe una lectura distinta —una
+     `LecturaSegmentada` con varios segmentos, ninguno aplicado todavía— y las dos cartas
+     nunca se muestran a la vez (ver el render más abajo). */
+  const [loadingEeffSegmentado, setLoadingEeffSegmentado] = useState(false);
+  const [eeffSegmentadoMsg, setEeffSegmentadoMsg] = useState('');
+  const [loadingSegmento, setLoadingSegmento] = useState(false);
+  /* La `LecturaSegmentada` completa (Task 3) y el archivo que la produjo, para poder
+     reverificar otro segmento sin releer el PDF. Vive en el componente, no en el estudio:
+     es un insumo intermedio de la lectura, no una cifra del estudio — lo que SÍ se
+     persiste al elegir un segmento es `t_lecturaSegmentacion` (el resumen de Task 4) y las
+     cifras aplicadas, vía `updateStudy`. */
+  const [segmentosLeidos, setSegmentosLeidos] = useState(null);
+  const [archivoSegmentado, setArchivoSegmentado] = useState(null);
+
+  /* Estado propio de la SEGUNDA carga del estudio segmentado: el EEFF de toda la compañía,
+     que solo alimenta el balance (ver `CAMPOS_BALANCE_NORMAL`). No comparte estado con
+     `loadingEeff`/`eeffMsg`/`eeffFileName` (ingesta estándar) ni con
+     `loadingEeffSegmentado`/`eeffSegmentadoMsg` (lectura del documento segmentado): describe
+     una tercera lectura distinta, sobre un tercer documento. */
+  const [loadingEeffBalance, setLoadingEeffBalance] = useState(false);
+  const [eeffBalanceMsg, setEeffBalanceMsg] = useState('');
+  const [eeffBalanceFileName, setEeffBalanceFileName] = useState('');
 
   /* Los tres insumos de la utilidad operacional. Cambiar cualquiera obliga a recalcularla:
      es un valor derivado, no un dato, y dejarlo con la cifra de la carga anterior es peor
@@ -384,6 +420,196 @@ export default function IngestaCifras({ study, updateStudy }) {
     }
   };
 
+  /* Carga de EEFF SEGMENTADOS (tipo_estudio === 'segmentacion'): a diferencia de
+     `handleEeffUpload`, aquí NO se aplica ninguna cifra todavía — el documento trae varias
+     columnas (una por segmento) y hace falta que el analista elija cuál es la del
+     contribuyente antes de poder verificarla y aplicarla. Guarda la lectura completa y el
+     archivo en estado local para que `handleElegirSegmento` pueda reverificar otro segmento
+     sin volver a subir el archivo. */
+  const handleEeffSegmentadoUpload = async (file) => {
+    if (!file) return;
+    setLoadingEeffSegmentado(true);
+    setSegmentosLeidos(null);
+    setArchivoSegmentado(null);
+    /* La elección hecha sobre el documento anterior deja de valer: vuelve a cerrar la etapa 4
+       hasta que se elija un segmento de ESTE documento. Las cifras se conservan hasta entonces
+       (ver parcheAlCargarEeffSegmentado). */
+    updateStudy(parcheAlCargarEeffSegmentado());
+    setEeffSegmentadoMsg('🤖 Leyendo el estado de resultados segmentado…');
+
+    try {
+      /* Con respaldo de Gemini: si la primera lectura no ve columnas o no cuadra contra el
+         total del documento se relee una vez, y un escaneo se transcribe por OCR para poder
+         comprobar que cada cifra está impresa. Ver eeffSegmentacionRespaldo.js. */
+      const { lectura, respaldoOcr, segundaPasada } = await leerSegmentadoConRespaldo(file, study.anio, {
+        alAvanzar: ({ lote, lotes, paginas }) => setEeffSegmentadoMsg(
+          `🤖 Transcribiendo las páginas escaneadas del documento… lote ${lote} de ${lotes} `
+          + `(página${paginas.length > 1 ? 's' : ''} ${paginas.join(', ')})`,
+        ),
+      });
+      setSegmentosLeidos(lectura);
+      setArchivoSegmentado(file);
+
+      const n = lectura.segmentos.length;
+      const porSegundaPasada = segundaPasada
+        ? (segundaPasada.mejoro
+          ? ' La primera lectura no era consistente y se releyó con Gemini; se conservó la segunda.'
+          : ' Se hizo una segunda lectura con Gemini y no mejoró la primera, que se conservó: revise las cifras.')
+        : '';
+      const porOcr = respaldoOcr
+        ? ` El documento es un escaneo: ${respaldoOcr.paginasTranscritas} página(s) se transcribieron `
+          + 'con Gemini para comprobar que cada cifra del segmento elegido esté impresa.'
+        : '';
+      if (n > 0) {
+        setEeffSegmentadoMsg(`✅ Se identificaron ${n} segmento(s) en el documento. Elija abajo el del contribuyente bajo estudio.${porSegundaPasada}${porOcr}`);
+      } else {
+        setEeffSegmentadoMsg('⚠ No se identificó ningún segmento en el documento. Puede ingresar las cifras manualmente.');
+      }
+    } catch (err) {
+      console.error('Error procesando EEFF segmentado con OCR:', err);
+      setEeffSegmentadoMsg('⚠ No se pudo procesar el archivo. Puede ingresar las cifras manualmente.');
+    } finally {
+      setLoadingEeffSegmentado(false);
+    }
+  };
+
+  /* Elegir el segmento del contribuyente entre los que la lectura identificó: verifica SUS
+     cuatro rubros contra la columna correspondiente del PDF (Task 4) y aplica el resultado
+     al estudio. Reemplaza lo que hubiera de una elección anterior —cambiar de segmento es
+     una operación normal, no una corrección excepcional—. */
+  const handleElegirSegmento = async (etiqueta) => {
+    if (!segmentosLeidos) return;
+    setLoadingSegmento(true);
+    try {
+      const verificacion = await verificarEeffSegmentado(segmentosLeidos, {
+        etiquetaSegmento: etiqueta,
+        anioEstudio: study.anio,
+        archivo: archivoSegmentado,
+      });
+
+      /* Mismo `repararCifrasDelEstudio` que usa la ingesta estándar, sobre las cifras que
+         la verificación acaba de producir (ver eeffParser.js). El parche también anula
+         `seg_excluido` para que no se descuente dos veces (ver parcheAlAplicarSegmento). */
+      updateStudy(parcheAlAplicarSegmento(
+        repararCifrasDelEstudio(verificacion.campos), etiqueta, verificacion,
+      ));
+    } catch (err) {
+      console.error('Error verificando el segmento elegido:', err);
+      setEeffSegmentadoMsg('⚠ No se pudo verificar el segmento elegido. Intente de nuevo.');
+    } finally {
+      setLoadingSegmento(false);
+    }
+  };
+
+  /* Carga del EEFF NORMAL (toda la compañía) para el balance de un estudio segmentado: el
+     documento segmentado de arriba trae varias columnas del ESTADO DE RESULTADOS, pero
+     ninguna del Estado de Situación Financiera —no hay "balance por segmento"—, así que esas
+     cifras siempre salen del EEFF de toda la compañía (caso OFIMIO, 2026-11-27).
+
+     Es deliberadamente una COPIA filtrada del pipeline de `handleEeffUpload`, no una
+     abstracción compartida (misma razón que separa `segmentosLeidos` de los estados de
+     arriba: cada una describe una lectura distinta). La diferencia está solo al final: el
+     resultado combinado se filtra contra `CAMPOS_BALANCE_NORMAL` antes de aplicarlo, para
+     que las cifras de resultados de ESTE documento (que es un EEFF completo y sí trae
+     `t_s/t_c/t_gastos/t_op`) nunca pisen el segmento ya verificado y aplicado arriba. */
+  const handleEeffBalanceUpload = async (file) => {
+    if (!file) return;
+    setLoadingEeffBalance(true);
+    setEeffBalanceFileName(file.name);
+    setEeffBalanceMsg('🤖 Leyendo el EEFF de toda la compañía…');
+
+    try {
+      const eeffImages = await convertPdfToImages(file);
+      const [res, diccionarioRelacionadaGlobal, rotulosConfirmadosEmpresa] = await Promise.all([
+        parseEeffWithGeminiOCR(file, study.anio),
+        Promise.all([
+          leerVocabularioEeff('t_ar_relacionada'),
+          leerVocabularioEeff('t_ap_relacionada'),
+        ]).then(([t_ar, t_ap]) => ({ t_ar, t_ap }))
+          .catch((err) => { console.warn('No se pudo leer el diccionario de rótulos relacionados:', err); return {}; }),
+        study.nit
+          ? leerRotulosConfirmadosPorEmpresa(study.nit)
+            .catch((err) => { console.warn('No se pudieron leer los rótulos confirmados de la empresa:', err); return {}; })
+          : Promise.resolve({}),
+      ]);
+
+      const resultadoCombinado = {};
+      if (eeffImages && eeffImages.length > 0) {
+        resultadoCombinado.eeffImages = eeffImages;
+      }
+
+      /* `respaldoOcr` no se usa aquí: esta carga no publica `t_lecturaEeff` (no está en el
+         allowlist — es el rastro de la lectura del segmento, no de esta), así que no hay
+         dónde dejar constancia de si se usó OCR de respaldo. */
+      const { lectura } = await respaldarLecturaConOcr({
+        file,
+        lectura: res,
+        alAvanzar: ({ lote, lotes, paginas }) => setEeffBalanceMsg(
+          `🤖 Transcribiendo las páginas escaneadas del documento… lote ${lote} de ${lotes} `
+          + `(página${paginas.length > 1 ? 's' : ''} ${paginas.join(', ')})`,
+        ),
+      });
+
+      const primeraVerificacion = verificarEeff(lectura, {
+        anioEstudio: study.anio, diccionarioRelacionadaGlobal, rotulosConfirmadosEmpresa,
+      });
+
+      let verificacion = primeraVerificacion;
+      try {
+        verificacion = await resolverFaltantesConNotas({
+          file,
+          lectura,
+          diccionarioRelacionadaGlobal,
+          rotulosConfirmadosEmpresa,
+          verificacion: primeraVerificacion,
+          anioEstudio: study.anio,
+          leerVocabulario: leerVocabularioEeff,
+          guardarVocabulario: guardarVocabularioEeff,
+        });
+      } catch (err) {
+        console.error('No se pudo completar la pasada a notas:', err);
+      }
+
+      aprenderDeLecturaExitosa({
+        campos: verificacion.campos,
+        rotulos: lectura.rotulos,
+        leerVocabulario: leerVocabularioEeff,
+        guardarVocabulario: guardarVocabularioEeff,
+      }).catch((err) => console.warn('No se pudo actualizar el diccionario de vocabulario:', err));
+
+      Object.assign(resultadoCombinado, repararCifrasDelEstudio(camposAplicables(verificacion.campos)));
+      Object.assign(resultadoCombinado, camposParaLimpiar(verificacion.campos, verificacion.advertencias));
+
+      /* El filtro: de TODO lo que esta lectura produjo (que incluye, sí, `t_s/t_c/t_gastos/
+         t_op` — es un EEFF completo, no uno recortado), solo pasan las claves del balance. */
+      const updates = Object.fromEntries(
+        Object.entries(resultadoCombinado).filter(([clave]) => CAMPOS_BALANCE_NORMAL.includes(clave)),
+      );
+
+      /* `t_camposAMano`: se quitan del arreglo existente únicamente las claves del balance
+         que SÍ llegaron con valor en esta lectura (ya no son "a mano", la lectura las acaba
+         de reescribir). Las entradas de `t_s/t_c/t_gastos/t_op` (y cualquier otra que ya
+         estuviera) se dejan intactas — no son de esta lectura. */
+      const yaEstaban = Array.isArray(study.t_camposAMano) ? study.t_camposAMano : [];
+      const leidosEnEstaLectura = CAMPOS_BALANCE_NORMAL.filter((clave) => clave in updates);
+      updates.t_camposAMano = yaEstaban.filter((clave) => !leidosEnEstaLectura.includes(clave));
+
+      updateStudy(updates);
+
+      const paginasAdjuntas = eeffImages ? eeffImages.length : 0;
+      if (paginasAdjuntas > 0) {
+        setEeffBalanceMsg(`✅ Balance leído y ${paginasAdjuntas} página(s) del PDF adjuntadas para el ANEXO A.`);
+      } else {
+        setEeffBalanceMsg('⚠ Se leyeron las cifras del balance, pero no se pudieron adjuntar las páginas del PDF para el ANEXO A (revise que el archivo no esté dañado, o inténtelo de nuevo).');
+      }
+    } catch (err) {
+      console.error('Error procesando el EEFF de toda la compañía (balance) con OCR:', err);
+      setEeffBalanceMsg('⚠ No se pudo procesar el archivo. Puede ingresar las cifras del balance manualmente.');
+    } finally {
+      setLoadingEeffBalance(false);
+    }
+  };
+
   /* Sin coaccionar a 0: un `t_op` (o `t_s`) faltante es `null`, no una utilidad de cero, y
      `pliOf` ya sabe devolver `null` en ese caso — coaccionarlo aquí antes de llamarlo es lo
      que hacía que la tarjeta de Resultado Preliminar mostrara «0,000 %» cuando en realidad
@@ -394,13 +620,280 @@ export default function IngestaCifras({ study, updateStudy }) {
     op: study.t_op,
   }, study.pli || 'MO');
 
+  /* `verificarEeffSegmentado` ubica el segmento a verificar buscando por IGUALDAD de
+     `etiqueta` (eeffSegmentacionVerificacion.js:140), no por índice ni identidad. Con un
+     único segmento de etiqueta vacía eso no es ambiguo (un solo candidato con esa
+     etiqueta); pero si el documento trae DOS O MÁS segmentos cuyo encabezado no se pudo
+     transcribir, los botones de todos ellos lucirían y se comportarían idénticos —
+     "Usar segmento sin etiqueta identificada"—, y el clic en el segundo resolvería
+     siempre contra el PRIMERO que calce esa búsqueda (el `.find` se detiene en la primera
+     coincidencia). Aplicar en silencio las cifras de un segmento distinto al que el
+     analista cree haber elegido es peor que no ofrecer el botón: por eso ese caso no se
+     deja elegir aquí, se avisa en su lugar. Los segmentos con etiqueta real no se ven
+     afectados, sin importar cuántos segmentos vacíos traiga el mismo documento. */
+  const segmentosParaElegir = (segmentosLeidos && Array.isArray(segmentosLeidos.segmentos))
+    ? segmentosLeidos.segmentos
+    : [];
+  const segmentosSinEtiqueta = segmentosParaElegir.filter(
+    (s) => !s || !s.etiqueta || !String(s.etiqueta).trim(),
+  );
+  const hayAmbiguedadDeEtiquetaVacia = segmentosSinEtiqueta.length > 1;
+
   return (
     <>
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
       {/* Columna Izquierda: Formulario de Cifras e Ingesta */}
       <div className="lg:col-span-2 space-y-6">
 
-        {/* 1. Sección: Ingesta de Estados Financieros (EEFF) */}
+        {/* 1. Sección: Ingesta de Estados Financieros (EEFF) — variante SEGMENTADA. El
+            estudio tipo_estudio === 'segmentacion' no lee una sola columna del documento:
+            lee varias (una por segmento), y el analista tiene que elegir cuál aplica antes
+            de que ninguna cifra llegue al estudio. Es una carta aparte y no una rama dentro
+            de la de abajo porque el flujo entero —qué sube, qué se verifica, qué se pinta—
+            es distinto; lo único que comparten es el estilo visual. */}
+        {study.tipo_estudio === 'segmentacion' ? (
+          <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 pb-3">
+              <h3 className="text-md font-bold text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
+                <FileText className="w-5 h-5 text-[#0FA3A1]" />
+                Ingesta de Estados Financieros Segmentados (EEFF de la Empresa)
+              </h3>
+              {archivoSegmentado && (
+                <span className="text-xs bg-[#0FA3A1]/10 text-[#0FA3A1] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1">
+                  <FileCheck className="w-3.5 h-3.5" />
+                  {archivoSegmentado.name}
+                </span>
+              )}
+            </div>
+
+            <p className="text-xs text-zinc-500 leading-relaxed">
+              Adjunte el estado de resultados segmentado por línea de negocio, unidad de
+              negocio o geografía (PDF o imagen). El documento trae una columna por segmento
+              —y normalmente una adicional de total o consolidado de la compañía—; se leen
+              los cuatro rubros de cada columna (ingresos, costo de ventas, gastos de ventas
+              y de administración). Elija abajo el segmento del contribuyente bajo estudio
+              para verificar sus cifras contra el documento y aplicarlas.
+            </p>
+
+            <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-xl p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30">
+              <input
+                type="file"
+                accept=".xlsx,.xls,.pdf,image/*"
+                disabled={loadingEeffSegmentado}
+                onChange={(e) => {
+                  if (e.target.files[0]) {
+                    handleEeffSegmentadoUpload(e.target.files[0]);
+                  }
+                }}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              />
+              {loadingEeffSegmentado ? (
+                <div className="flex flex-col items-center gap-2 py-2">
+                  <Loader2 className="w-8 h-8 text-[#0FA3A1] animate-spin" />
+                  <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">Extrayendo los segmentos del documento...</span>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-2 py-2">
+                  <Upload className="w-8 h-8 text-zinc-400" />
+                  <span className="text-xs text-zinc-700 dark:text-zinc-300 font-semibold">
+                    Seleccionar o arrastrar el Estado de Resultados Segmentado (PDF o Imagen)
+                  </span>
+                  <span className="text-[11px] text-zinc-400">Lectura por columna con Gemini Vision, con verificación contra el documento</span>
+                </div>
+              )}
+            </div>
+
+            {eeffSegmentadoMsg && (
+              <div className={`p-3 rounded-lg text-xs flex gap-2 items-center ${
+                eeffSegmentadoMsg.includes('✅')
+                  ? 'bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 text-emerald-800 dark:text-emerald-300'
+                  : 'bg-rose-50 dark:bg-rose-950/20 border border-rose-200 text-rose-800 dark:text-rose-300'
+              }`}>
+                <CheckCircle2 className="w-4 h-4 text-emerald-500 flex-shrink-0" />
+                <span>{eeffSegmentadoMsg}</span>
+              </div>
+            )}
+
+            {/* Un botón por segmento que la lectura identificó, incluido uno cuyo
+                encabezado no se pudo transcribir (etiqueta vacía: ver la cabecera de
+                eeffSegmentacionParser.js) — descartarlo en silencio escondería una
+                columna real del documento. */}
+            {segmentosParaElegir.length > 0 && (
+              <div className="space-y-1.5">
+                <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">
+                  Segmento del contribuyente bajo estudio:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {segmentosParaElegir.map((seg, i) => {
+                    const sinEtiqueta = !seg || !seg.etiqueta || !String(seg.etiqueta).trim();
+                    /* Con dos o más segmentos sin etiqueta no hay forma segura de saber
+                       cuál de ellos resolvería `verificarEeffSegmentado` (ver el
+                       comentario de `hayAmbiguedadDeEtiquetaVacia` más arriba): no se
+                       ofrece un botón que silenciosamente podría aplicar el OTRO
+                       segmento vacío. Los segmentos CON etiqueta siguen intactos. */
+                    if (sinEtiqueta && hayAmbiguedadDeEtiquetaVacia) return null;
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        disabled={loadingSegmento}
+                        onClick={() => handleElegirSegmento(seg.etiqueta)}
+                        className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border transition-colors disabled:opacity-50 ${
+                          study.segmentoSeleccionado === seg.etiqueta
+                            ? 'bg-[#0FA3A1] border-[#0FA3A1] text-white'
+                            : 'border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                        }`}
+                      >
+                        {seg.etiqueta ? `Usar «${seg.etiqueta}»` : 'Usar segmento sin etiqueta identificada'}
+                      </button>
+                    );
+                  })}
+                </div>
+                {hayAmbiguedadDeEtiquetaVacia && (
+                  <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 text-[11px] text-amber-900 dark:text-amber-200 flex gap-2 items-start">
+                    <FileWarning className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    <span>
+                      El documento trae {segmentosSinEtiqueta.length} segmentos sin encabezado
+                      legible: no es posible distinguirlos de forma segura, así que ninguno de
+                      ellos se puede elegir aquí (aplicar el equivocado dejaría cifras de otro
+                      segmento en el estudio, sin aviso). Vuelva a cargar una imagen más nítida
+                      del encabezado del documento, o escriba a mano las cifras de ese segmento.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Advertencias de la última verificación por columna: mismo bloque visual que
+                usa la ingesta estándar para `hallazgos.advertencias`, con
+                `study.t_lecturaSegmentacion.advertencias` como fuente — es lo que persiste
+                en el estudio (Task 4), no un estado de componente. */}
+            {study.t_lecturaSegmentacion && study.t_lecturaSegmentacion.advertencias
+              && study.t_lecturaSegmentacion.advertencias.length > 0 && (
+              <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900 space-y-2">
+                <div className="flex items-center gap-2 text-rose-800 dark:text-rose-300">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                  <span className="text-xs font-bold">
+                    {study.t_lecturaSegmentacion.advertencias.length} punto(s) que requieren su revisión
+                  </span>
+                </div>
+                <ul className="list-disc pl-4 space-y-1">
+                  {study.t_lecturaSegmentacion.advertencias.map((a, i) => (
+                    <li key={i} className="text-[11px] text-rose-900 dark:text-rose-200 leading-snug">
+                      {a.mensaje}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {study.t_lecturaSegmentacion && study.t_lecturaSegmentacion.verificadoContraTexto === false
+              && study.t_lecturaSegmentacion.verificadoContraTranscripcion && (
+              <div className="p-3 rounded-lg bg-sky-50 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900 text-[11px] text-sky-900 dark:text-sky-200 flex gap-2 items-center">
+                <FileWarning className="w-4 h-4 flex-shrink-0" />
+                <span>
+                  Documento escaneado, sin capa de texto: las cifras se comprobaron contra una
+                  transcripción independiente hecha con Gemini, no contra el texto del PDF. Eso
+                  confirma que están impresas en el documento, pero no que estén en la columna
+                  correcta: para eso cuenta el cuadre de los segmentos contra el total.
+                </span>
+              </div>
+            )}
+
+            {study.t_lecturaSegmentacion && study.t_lecturaSegmentacion.verificadoContraTexto === false
+              && !study.t_lecturaSegmentacion.verificadoContraTranscripcion && (
+              <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 text-[11px] text-amber-900 dark:text-amber-200 flex gap-2 items-center">
+                <FileWarning className="w-4 h-4 flex-shrink-0" />
+                <span>
+                  Este documento no tiene una capa de texto legible (es un escaneo o sus
+                  fuentes no se pueden leer): ninguna cifra del segmento elegido pudo
+                  cotejarse contra el texto del PDF. Revise el estado financiero a mano antes
+                  de confiar en esta lectura.
+                </span>
+              </div>
+            )}
+
+            {study.t_lecturaSegmentacion
+              && (!study.t_lecturaSegmentacion.advertencias || study.t_lecturaSegmentacion.advertencias.length === 0)
+              && study.t_lecturaSegmentacion.verificadoContraTexto && (
+              <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 text-[11px] text-emerald-800 dark:text-emerald-300 flex gap-2 items-center">
+                <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                <span>
+                  Lectura verificada: los cuatro rubros del segmento elegido están impresos
+                  en su columna del documento.
+                </span>
+              </div>
+            )}
+
+            {/* Segunda carga de esta tarjeta: el EEFF NORMAL (toda la compañía), solo para el
+                balance. El documento segmentado de arriba no desglosa el Estado de Situación
+                Financiera por segmento —ninguna columna lo trae—, así que esas cifras siempre
+                salen del EEFF de toda la compañía (caso OFIMIO, 2026-11-27). No toca el
+                resultado del segmento ya elegido arriba: ver `handleEeffBalanceUpload`. */}
+            <div className="pt-4 border-t border-zinc-100 dark:border-zinc-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-zinc-700 dark:text-zinc-300 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-[#0FA3A1]" />
+                  EEFF de toda la compañía (balance)
+                </h4>
+                {eeffBalanceFileName && (
+                  <span className="text-xs bg-[#0FA3A1]/10 text-[#0FA3A1] font-semibold px-2.5 py-1 rounded-full flex items-center gap-1">
+                    <FileCheck className="w-3.5 h-3.5" />
+                    {eeffBalanceFileName}
+                  </span>
+                )}
+              </div>
+
+              <p className="text-xs text-zinc-500 leading-relaxed">
+                Adjunte el Estado de Situación Financiera y de Resultados de TODA la compañía
+                (no el documento segmentado). El segmentado no trae desglose del balance, así
+                que esta carga solo llena las «Cifras del Estado de Situación Financiera» más
+                abajo (CxC y CxP a partes relacionadas, inventarios, total activo corriente,
+                PP&E y los rubros adicionales); no cambia los ingresos, el costo, los gastos
+                ni la utilidad operacional del segmento ya elegido arriba.
+              </p>
+
+              <div className="border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-xl p-4 flex flex-col items-center justify-center text-center hover:border-[#0FA3A1] transition-colors relative cursor-pointer bg-zinc-50/50 dark:bg-zinc-900/30">
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.pdf,image/*"
+                  disabled={loadingEeffBalance}
+                  onChange={(e) => {
+                    if (e.target.files[0]) {
+                      handleEeffBalanceUpload(e.target.files[0]);
+                    }
+                  }}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                />
+                {loadingEeffBalance ? (
+                  <div className="flex flex-col items-center gap-2 py-2">
+                    <Loader2 className="w-8 h-8 text-[#0FA3A1] animate-spin" />
+                    <span className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">Extrayendo el balance de toda la compañía...</span>
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center gap-2 py-2">
+                    <Upload className="w-8 h-8 text-zinc-400" />
+                    <span className="text-xs text-zinc-700 dark:text-zinc-300 font-semibold">
+                      Seleccionar o arrastrar el EEFF de toda la compañía (Excel, PDF o Imagen)
+                    </span>
+                    <span className="text-[11px] text-zinc-400">Lectura con Gemini Vision; solo se aplica al balance</span>
+                  </div>
+                )}
+              </div>
+
+              {eeffBalanceMsg && (
+                <div className={`p-3 rounded-lg text-xs flex gap-2 items-center ${
+                  eeffBalanceMsg.includes('✅')
+                    ? 'bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 text-emerald-800 dark:text-emerald-300'
+                    : 'bg-rose-50 dark:bg-rose-950/20 border border-rose-200 text-rose-800 dark:text-rose-300'
+                }`}>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 flex-shrink-0" />
+                  <span>{eeffBalanceMsg}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
         <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-4">
           <div className="flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 pb-3">
             <h3 className="text-md font-bold text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
@@ -555,6 +1048,7 @@ export default function IngestaCifras({ study, updateStudy }) {
             </div>
           )}
         </div>
+        )}
 
         {/* Cifras P&L */}
         <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl p-6 shadow-sm space-y-4">
@@ -626,28 +1120,36 @@ export default function IngestaCifras({ study, updateStudy }) {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-zinc-100 dark:border-zinc-800">
-            <div className="flex flex-col">
-              <label className="text-xs font-semibold text-zinc-500 mb-1.5">Monto Excluido (Operación No Vinculada)</label>
-              <CampoMoneda
-                value={study.seg_excluido ?? ''}
-                onChange={(v) => handleFieldChange('seg_excluido', v)}
-                placeholder="COP a excluir del ingreso/gasto"
-                className={CLASE_CASILLA}
-              />
-            </div>
+          {/* Monto Excluido / Motivo de la Exclusión: es la exclusión MANUAL de una
+              operación no vinculada dentro de un estado financiero único — no aplica a un
+              estudio tipo_estudio === 'segmentacion', que ya aísla el segmento del
+              contribuyente en su propia columna del documento (ver la carta de ingesta de
+              arriba). Se oculta, no se elimina: un estudio que cambie de tipo más adelante
+              no debe perder lo que el analista ya hubiera escrito aquí. */}
+          {study.tipo_estudio !== 'segmentacion' && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+              <div className="flex flex-col">
+                <label className="text-xs font-semibold text-zinc-500 mb-1.5">Monto Excluido (Operación No Vinculada)</label>
+                <CampoMoneda
+                  value={study.seg_excluido ?? ''}
+                  onChange={(v) => handleFieldChange('seg_excluido', v)}
+                  placeholder="COP a excluir del ingreso/gasto"
+                  className={CLASE_CASILLA}
+                />
+              </div>
 
-            <div className="flex flex-col md:col-span-2">
-              <label className="text-xs font-semibold text-zinc-500 mb-1.5">Motivo de la Exclusión (Segmentación)</label>
-              <textarea
-                value={study.seg_motivo || ''}
-                onChange={(e) => handleFieldChange('seg_motivo', e.target.value)}
-                placeholder="Ej: proyecto CoCrea con un tercero no vinculado, ajeno a la operación con la vinculada"
-                rows={2}
-                className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100"
-              />
+              <div className="flex flex-col md:col-span-2">
+                <label className="text-xs font-semibold text-zinc-500 mb-1.5">Motivo de la Exclusión (Segmentación)</label>
+                <textarea
+                  value={study.seg_motivo || ''}
+                  onChange={(e) => handleFieldChange('seg_motivo', e.target.value)}
+                  placeholder="Ej: proyecto CoCrea con un tercero no vinculado, ajeno a la operación con la vinculada"
+                  rows={2}
+                  className="bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100"
+                />
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Cifras del Estado de Situación Financiera: las tres partidas y el subtotal */}

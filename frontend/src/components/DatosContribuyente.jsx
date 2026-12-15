@@ -6,7 +6,7 @@ import { mensajeAccionistas, mensajeDocumentoIdentidad } from '../services/mensa
 import { resolverComposicionAccionaria } from '../services/tablasContribuyente';
 import { fmt } from '../utils/calculations';
 import { registrarUsoIA } from '../services/gastoIA';
-import { contribuyenteCompleto } from '../services/flujoEstudio';
+import { contribuyenteCompleto, limpiezaAlCambiarTipoEstudio, teniaLecturaSegmentacion } from '../services/flujoEstudio';
 
 const CLASE_INPUT_NORMAL = 'bg-[#ffffff] dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-[#0FA3A1]/50 focus:border-[#0FA3A1] text-zinc-950 dark:text-zinc-100';
 const CLASE_INPUT_FALTANTE = 'bg-[#ffffff] dark:bg-[#09090b] border border-rose-400 dark:border-rose-700 rounded-[8px] px-[12px] py-[8px] text-sm focus:outline-none focus:ring-2 focus:ring-rose-500/50 focus:border-rose-500 text-zinc-950 dark:text-zinc-100';
@@ -38,6 +38,15 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
   const claseInput = (campo) => (mostrarErrores && faltantesContribuyente.some((f) => f.campo === campo)
     ? CLASE_INPUT_FALTANTE
     : CLASE_INPUT_NORMAL);
+
+  /* Al salir de "Segmentación" se borran las cifras del segmento, solo si alguna vez corrió
+     una lectura segmentada (ver limpiezaAlCambiarTipoEstudio). */
+  const handleTipoEstudioChange = (nuevoTipo) => {
+    const limpieza = limpiezaAlCambiarTipoEstudio(
+      study.tipo_estudio, nuevoTipo, teniaLecturaSegmentacion(study),
+    );
+    updateStudy({ tipo_estudio: nuevoTipo, ...(limpieza || {}) });
+  };
 
   /* TODA lectura termina en un mensaje, y el mensaje lo decide `mensajesIngesta.js`.
      Antes esto solo hablaba en dos ramas —éxito con datos, o excepción— y dejaba muda la
@@ -202,7 +211,7 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
               <label className="text-xs font-semibold text-zinc-500 mb-1.5">Tipo de Estudio*</label>
               <select
                 value={study.tipo_estudio || 'estandar'}
-                onChange={(e) => handleFieldChange('tipo_estudio', e.target.value)}
+                onChange={(e) => handleTipoEstudioChange(e.target.value)}
                 className={claseInput('tipo_estudio')}
               >
                 <option value="estandar">Global</option>
