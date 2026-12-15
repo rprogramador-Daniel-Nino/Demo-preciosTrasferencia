@@ -19,6 +19,7 @@ import {
   guardarCliente, migrarDesdeLocalStorage, migrarDesdeRaiz,
   leerEstudioCompartido, guardarEstudioCompartido,
   leerFilaIndice, crearEstudioConIndice,
+  listarEstudiosGlobal, leerFilaDeUid,
 } from './services/firestoreRepo';
 import { separarEstudio, SELLO_ESTUDIO, sonDelEstudio, ROL_EDITOR } from './services/firestoreModelo';
 import {
@@ -137,7 +138,7 @@ export default function App() {
   const refrescarIndice = useCallback(async () => {
     if (!usuario) return;
     try {
-      setIndice(await listarEstudios(usuario));
+      setIndice(await listarEstudiosGlobal());
     } catch (err) {
       console.error('[estudios] no se pudo leer el índice', err);
       setAvisoSesion('No se pudo leer la lista de estudios: ' +
@@ -323,19 +324,20 @@ export default function App() {
             + 'son las páginas que se adjuntan al informe. Vuelva a cargar esos PDF, o libere '
             + 'espacio del sitio en el navegador.'
           : '');
-        /* Un estudio ajeno compartido con edición vive en `usuarios/{duenoUid}/…`, no en
-           el espacio propio: nunca estuvo en `indice` (ese es el índice del consultor en
-           sesión) y no hay nada que releer aquí para él. */
-        if (!estudioAjeno) {
-          const fila = await leerFilaIndice(activeStudyId, usuario);
-          if (fila) {
-            /* `updated` puede llegar en 0 si el centinela del servidor no se resolvió
-               todavía (ver comentario de `leerFilaIndice`/`listarEstudios`); se usa la
-               hora local en ese caso para no romper el orden "más reciente primero". */
-            setIndice(prev => prev.map(e => e.id === activeStudyId
-              ? { ...fila, updated: fila.updated || Date.now() }
-              : e));
-          }
+        /* `indice` ahora es el de todo el equipo (2026-12-15, bandeja global): un
+           estudio ajeno con permiso de edición SÍ está ahí, así que su fila también
+           se actualiza tras guardar — antes se saltaba a propósito porque nunca
+           había estado en el índice. */
+        const fila = estudioAjeno
+          ? await leerFilaDeUid(estudioAjeno.duenoUid, activeStudyId)
+          : await leerFilaIndice(activeStudyId, usuario);
+        if (fila) {
+          /* `updated` puede llegar en 0 si el centinela del servidor no se resolvió
+             todavía (ver comentario de `leerFilaIndice`/`listarEstudiosGlobal`); se usa
+             la hora local en ese caso para no romper el orden "más reciente primero". */
+          setIndice(prev => prev.map(e => e.id === activeStudyId
+            ? { ...fila, updated: fila.updated || Date.now() }
+            : e));
         }
       } catch (err) {
         console.error('[estudios] no se pudo guardar (etapa: ' + (etapaRef.current || '?') + ')', err);
@@ -964,7 +966,8 @@ export default function App() {
       ) : (
         <Dashboard
           indice={indice}
-          selectStudy={selectStudy}
+          onAbrir={abrirEstudioDesdeBusqueda}
+          miUid={usuario && usuario.uid}
           abrirBusqueda={() => setBusquedaAbierta(true)}
           duplicateStudy={duplicateStudy}
         />
