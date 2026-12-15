@@ -538,25 +538,26 @@ service cloud.firestore {
     }
 
     // =============================================================
-    // estudios (raíz, sin `usuarios/{uid}/` delante) — resto por migrar del modelo
-    // compartido anterior a 2026-08-03 (commit `c631474`). A diferencia de
-    // `clientes`/`comparablesHistoricas`/`eeffComparables`, `estudios` NO vuelve a
-    // esta forma: se queda en `usuarios/{uid}/estudios/{id}` (ver arriba), así que
-    // esta regla sigue siendo solo de recuperación —lee y borra lo suyo quien lo
-    // creó, para que `migrarDesdeRaiz` lo traslade a su sitio permanente— y no una
-    // colección compartida de verdad. Se retira cuando se confirme que ya no queda
-    // nada aquí.
+    // Collection-group de `estudios` — la bandeja global del Dashboard (2026-12-15,
+    // Step 4.1) consulta TODOS los `estudios` del equipo sin conocer el uid de
+    // antemano. La regla anidada bajo `usuarios/{uid}` (arriba) no cubre esto:
+    // Firestore exige una regla aparte con comodín recursivo para que un
+    // `collectionGroup()` se pueda leer. Existió antes, ligada a `compartidoCon`
+    // (retirada el 2026-12-14); esta versión usa la misma condición que ya protege la
+    // ruta conocida (`esMiembro()`), sin depender de `compartidoCon`.
+    //
+    // También cubre, de paso, la ruta raíz `estudios/{estudioId}` (sin
+    // `usuarios/{uid}/` delante): el resto sin migrar del modelo compartido anterior a
+    // 2026-08-03, que hasta hoy tenía su propia regla más restrictiva
+    // (`esMioEnLaRaiz()`, retirada aquí). Verificado contra Firestore el 2026-12-15 que
+    // esa colección está vacía en producción y en pruebas, y que ninguna regla de este
+    // archivo permite `create`/`update` ahí — sin una vía de escritura, no puede volver
+    // a tener documentos, así que ampliar su lectura a cualquier `esMiembro()` no
+    // expone nada real.
     // =============================================================
 
-    function esMioEnLaRaiz() {
-      return esMiembro()
-        && resource.data.creadoPor is string
-        && resource.data.creadoPor == request.auth.uid;
-    }
-
-    match /estudios/{estudioId} {
-      allow read, delete: if esMioEnLaRaiz();
-      allow create, update: if false;
+    match /{path=**}/estudios/{estudioId} {
+      allow read: if esMiembro();
     }
 
     // Cualquier ruta no declarada arriba queda negada.
