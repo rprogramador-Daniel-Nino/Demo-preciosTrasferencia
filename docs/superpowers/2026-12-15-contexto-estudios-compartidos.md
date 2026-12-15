@@ -1,0 +1,193 @@
+# Contexto — "Estudios compartidos" (2026-12-15)
+
+Resumen del estado actual del trabajo en el que he estado metido esta semana, para
+retomarlo sin tener que releer todo el hilo de la conversación.
+
+## Los documentos sobre los que trabajo
+
+| Documento | Qué es | Estado |
+|---|---|---|
+| `docs/superpowers/specs/2026-12-14-estudios-compartidos-design.md` | El spec: diseño de la decisión de Don Carlos (estudios dejan de ser por consultor y pasan a ser del equipo entero) | Aprobado, implementado |
+| `docs/superpowers/plans/2026-12-14-estudios-compartidos.md` | El plan de implementación derivado del spec, con checkboxes por tarea | **Fases 1 a 5 completas** (ver abajo) |
+
+Estos dos son los únicos documentos de este cambio. Todo lo que sigue en este
+contexto viene de ahí.
+
+### Otros `.md` que existen en el repo pero NO son de este trabajo
+
+Para no confundirlos si aparecen en una búsqueda:
+
+- `docs/superpowers/plans/2026-11-27-estudios-segmentados.md` +
+  `docs/superpowers/specs/2026-11-27-estudios-segmentados-design.md` /
+  `2026-11-27-curacion-financiera-segmentacion-design.md` /
+  `2026-11-27-balance-eeff-normal-en-segmentacion-design.md` +
+  `docs/superpowers/plans/2026-11-27-balance-eeff-normal-en-segmentacion.md` — el
+  trabajo de "estudios segmentados" (segunda lectura con Gemini, respaldo OCR para
+  EEFF segmentados). Es una mejora **aparte**, hecha por el usuario en un worktree
+  propio (`worktree-estudios-segmentados`) y ya integrada a `main` el 2026-12-15
+  (commit `05f6eeb`). No tiene relación con "estudios compartidos" más allá de haber
+  topado con un conflicto de merge puntual en `flujoEstudio.js`/
+  `DatosContribuyente.jsx`, ya resuelto.
+- `docs/superpowers/plans/2026-12-07-rediseno-ingesta-operaciones.md` — plan de un
+  rediseño visual de `IngestaOperaciones.jsx`. **Sin empezar** (todos sus checkboxes
+  siguen en `[ ]`), no se ha tocado en este hilo de trabajo.
+
+## Qué es "estudios compartidos"
+
+Decisión de negocio de Don Carlos: los estudios de precios de transferencia dejan de
+ser del consultor que los creó y pasan a ser información del equipo completo —
+cualquier usuario registrado debe poder ver las empresas/estudios que ya existen y
+generar o actualizar su información, no solo los suyos.
+
+Esto tocó cuatro cosas, una por fase del plan:
+
+1. **El modelo de datos de Firestore** (antes aislado por consultor).
+2. **El flujo de creación de estudios** ("Nuevo Estudio" creaba uno en blanco de
+   inmediato; debía pasar a preguntar primero si ya existe uno para esa empresa+año).
+3. Un **bug de gasto de tokens** en el análisis del sector al recargar la vista.
+4. La **botonera** de `ReporteGenerador.jsx`, con botones acumulados que ya no
+   deberían estar todos visibles.
+
+## Estado de cada fase del plan
+
+### Fase 1 — Modelo de datos (Cambio 1) — ✅ completa
+
+- `estudios` sigue viviendo en `usuarios/{uid}/estudios/{id}` (no se migró, pesan
+  hasta 1 MiB), pero ganó `estudiosIndice/{NIT}-{anio}` en la raíz: un documento
+  delgado que Firestore solo deja crear una vez, y que por eso cierra la garantía de
+  "no puede haber dos estudios de la misma empresa y año" sin mover los documentos
+  pesados existentes.
+- `clientes`, `comparablesHistoricas` y `eeffComparables` volvieron a ser colecciones
+  compartidas en la raíz (como antes de un intento anterior de esto, en agosto, que se
+  revirtió — el spec explica por qué esta vez sí es seguro repetirlo:
+  `escribirEstudioSinPisar` ya detecta conflictos en transacción y hace merge seguro).
+- `firestore.rules`: cualquier `esMiembro()` lee y escribe cualquier estudio; crear
+  sigue siendo bajo el propio uid; **borrar queda cerrado para todos** (`if false`,
+  decisión explícita — la papelera lógica con rol admin queda para después).
+- `CompartirEstudio.jsx` (el "compartir uno a uno" por correo, opt-in) se **retiró
+  por completo**, no solo sus reglas — dejarlo a medias rompía
+  `listarEstudiosCompartidosConmigo` en vivo (ver el incidente de hoy, abajo).
+- Migración real ejecutada contra producción (con respaldo `gcloud firestore export`
+  antes): 55 `estudiosIndice`, 8 `estudiosIndiceConflictos` (sin borrar nada), 87
+  `clientes`, 530 `comparablesHistoricas`, 71 `eeffComparables` migrados y fusionados.
+- `firestore.rules`/`firestore.indexes.json` desplegadas a `pruebas` y producción.
+
+### Fase 2 — Flujo de la bandeja (Cambio 2 / Task 6) — ✅ completa
+
+Implementado hoy (2026-12-15), commit `e7ca68b`:
+
+- **`BuscarEmpresaAnio.jsx`** (componente nuevo): busca la empresa en el catálogo
+  compartido de `clientes`, ofrece darla de alta si no existe, pide el año gravable y
+  consulta `buscarEstudioIndice(nit, anio)` — de cualquier consultor, no solo el
+  propio — antes de ofrecer "Crear nuevo estudio" o "Abrir" el que ya exista.
+- `Dashboard.jsx` reemplaza el botón directo "Nuevo Estudio" por este flujo.
+- `App.jsx`: `crearEstudio` pasa a usar `crearEstudioConIndice` (garantiza unicidad
+  empresa+año); nuevas funciones `crearEstudioDesdeBusqueda` y
+  `abrirEstudioDesdeBusqueda` (esta última decide si abrir como propio o como "ajeno"
+  según de qué uid sea el estudio encontrado).
+- Al crear, si existe un estudio del año anterior se heredan los campos del
+  contribuyente (`heredarDeAnioAnterior`: contribuyente, representante, vinculado,
+  actividad, tipo de estudio) — **nunca** comparables ni EEFF, que nacen en blanco a
+  propósito.
+- **Bug real encontrado y corregido en el camino**: `rolEnEstudio` devolvía "sin
+  acceso" para cualquier estudio sin la lista legada `compartidoCon` — es decir,
+  prácticamente todos desde el retiro del compartir uno-a-uno. Sin el fix, abrir el
+  estudio de un compañero desde la bandeja nueva se habría visto de solo lectura
+  (autoguardado rechazado) pese a que las reglas de Firestore ya permiten editar.
+  Corregido: ausencia de `compartidoCon` ahora resuelve `ROL_EDITOR` por defecto.
+- Todo con TDD (`filtrarClientes`, `heredarDeAnioAnterior`, el nuevo default de
+  `rolEnEstudio`, `node --test` en verde). `npm test` completo: 3354 pruebas, 42
+  fallos preexistentes y ajenos (fixtures de PDF de `Cpanel/`, ya documentados), lint
+  y build limpios, `smoke_panel.mjs` sin regresión.
+- **Deliberadamente fuera de esta pasada** (no bloqueaba Task 6, documentado en el
+  plan): `estudiosDelCliente` sigue viendo solo los estudios del propio uid (afecta el
+  botón "abrir" de `Clientes.jsx` sobre un estudio ajeno); la elección explícita entre
+  (a) reusar el informe generado el año pasado o (b) subir otro documento, al momento
+  de crear, sigue viviendo donde ya estaba (Paso de Comparables), no se agregó un
+  selector nuevo en la creación.
+- **Sin verificar en navegador**: no hay uno disponible en esta sesión; la UI nueva no
+  tiene prueba automática, como el resto de los `.jsx` del repo.
+
+### Fase 3 — Bug del análisis del sector (Cambio 3) — ✅ completa
+
+Extraída la decisión a una función pura con TDD; un solo mecanismo de regeneración
+con mensaje de error accionable. El fix se desplegó a producción (bloqueado un rato
+porque `functions/index.js` necesitaba secretos `GMAIL_USER`/`GMAIL_APP_PASSWORD` en
+Secret Manager que nunca se habían creado — ya resuelto). **Pendiente**: desplegarlo
+también a `pruebas` para completar la verificación en vivo ahí (Step 7.5) — hoy
+`pruebas` sigue sin esos secretos propios.
+
+### Fase 4 — Botonera (Cambio 4) — ✅ completa
+
+Limpieza y corrección de los botones de `ReporteGenerador.jsx` según lo acordado.
+
+### Fase 5 — Cierre — ✅ completa
+
+`npm test`/lint en verde, `/revisar-ramas-equipo` corrido (integró
+`origin/worktree-estudios-segmentados`, único solapamiento real, resuelto a mano sin
+perder la forma rica de `faltantes` de ninguno de los dos lados), reglas/índices
+desplegados a ambos proyectos.
+
+## El incidente de hoy: deploy a producción
+
+Después de cerrar Task 6, el usuario reportó dos errores en vivo:
+`"Missing or insufficient permissions"` al abrir `study_1790028323233`, y el mensaje
+literal `"Las reglas todavía no permiten la consulta de estudios compartidos. Hay que
+desplegar firestore.rules."`.
+
+**Causa raíz (confirmada, no solo hipótesis):** el Hosting de producción no se había
+vuelto a desplegar desde antes de toda esta fase — seguía sirviendo un bundle viejo
+que todavía traía la función retirada `listarEstudiosCompartidosConmigo` /
+"Compartidos conmigo" (`CompartirEstudio.jsx`), la cual depende de un índice de
+Firestore (`compartidoCon`/`actualizadoEn`) que **sí** se había retirado de
+`firestore.indexes.json` y desplegado. Verificado comparando el hash del bundle en
+vivo (`index-DmBnC7RR.js`) contra el commiteado en `main` (`index-D5jwxfwk.js`), y
+confirmando con `grep` que el bundle viejo traía literalmente el string
+`"Compartidos conmigo"` y el mensaje de error exacto. El estudio `study_1790028323233`
+en sí estaba sano (es del propio usuario, sin corrupción).
+
+**Resuelto con confirmación explícita del usuario**: se corrió `firebase deploy`
+(hosting + functions) contra producción. Esto puso en vivo, de una sola vez, todo lo
+acumulado sin desplegar: el gestor de reportes actual (Fases 1-2 de este cambio +
+"estudios segmentados"), y varias Cloud Functions que **nunca habían llegado a
+producción** (`extraerEeff`, `extraerContrato`, `refrescarTasaPrestamo`, y las 6
+corridas programadas de tasas de referencia). Verificado después: el Hosting ya sirve
+`index-D5jwxfwk.js`.
+
+**Dejado pendiente, mencionado pero no resuelto**: el deploy avisó de 1 índice de
+Firestore sobrante (no está en `firestore.indexes.json`, posiblemente el viejo de
+`compartidoCon` que ya no hace falta) — no se borró porque requiere `--force` y no
+estaba dentro de lo confirmado.
+
+**Resuelto 2026-12-15 (sesión siguiente):** confirmado con `gcloud firestore
+indexes composite list` que el índice sobrante era exactamente ese, en **ambos**
+proyectos (`precios-trasnferencia` y `precios-trasnferencia-pruebas`, mismo ID
+`CICAgJiUsZIK`). Antes de borrarlo se encontró que `listarEstudiosCompartidosConmigo`
+—la función que lo usaba— nunca se había retirado de verdad de
+`firestoreRepo.js` pese a lo que decía el plan (Fase 1, nota "Retiro de
+CompartirEstudio.jsx"): solo se quitó su llamado desde `App.jsx`, la función en sí
+quedó huérfana, sin importadores, y era literalmente el origen del mensaje de error
+del incidente de hoy. Se retiró (commit `1de34e7`) — el build no cambió de hash, así
+que el bundle ya la eliminaba por tree-shaking, era limpieza de fuente, no de
+runtime. Con eso confirmado muerto, se borró el índice con
+`gcloud firestore indexes composite delete CICAgJiUsZIK` en los dos proyectos, con
+confirmación explícita del usuario.
+
+## Pendientes reales, de mayor a menor urgencia
+
+1. **Step 7.5** — verificar en `pruebas` el fix del bug del sector; bloqueado en crear
+   los secretos de Gmail ahí y desplegar `generarAnalisisSector`.
+2. ~~**Índice de Firestore sobrante**~~ — resuelto 2026-12-15, ver nota arriba.
+3. **Step 4.1 / bandeja global de verdad** — hoy el Dashboard solo lista los estudios
+   del propio uid; el flujo de búsqueda nuevo sí es transversal al equipo, pero la
+   bandeja de abajo no. Necesita un `collectionGroup` nuevo con su propio índice.
+4. **`estudiosDelCliente`** sigue sin ver estudios de compañeros (afecta "abrir" en
+   `Clientes.jsx` sobre un estudio ajeno).
+5. **Dos estudios duplicados de END GAME** ya descartados por la migración —
+   decisión pendiente del usuario sobre qué hacer con ellos (el borrado está cerrado
+   para todos en las reglas).
+6. **7 empresas en `estudiosIndiceConflictos`** (además de END GAME) sin revisar
+   manualmente: TYAZHMASH, LOGWIN AIR+OCEAN, A. HARTRODT, SOAIN SOFTWARE, ACO
+   SOLUCIONES, AMERICANDY, NET LOGISTIK.
+7. **Verificación manual en navegador** de la UI nueva de Fase 2 — no hecha, no hay
+   navegador disponible en esta sesión.
