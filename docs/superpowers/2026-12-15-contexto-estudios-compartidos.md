@@ -198,11 +198,26 @@ confirmación explícita del usuario.
    bandeja de abajo no. Necesita un `collectionGroup` nuevo con su propio índice.
 4. **`estudiosDelCliente`** sigue sin ver estudios de compañeros (afecta "abrir" en
    `Clientes.jsx` sobre un estudio ajeno).
-5. **Dos estudios duplicados de END GAME** ya descartados por la migración —
-   decisión pendiente del usuario sobre qué hacer con ellos (el borrado está cerrado
-   para todos en las reglas).
-6. **7 empresas en `estudiosIndiceConflictos`** (además de END GAME) sin revisar
-   manualmente: TYAZHMASH, LOGWIN AIR+OCEAN, A. HARTRODT, SOAIN SOFTWARE, ACO
-   SOLUCIONES, AMERICANDY, NET LOGISTIK.
+5. ~~**Dos estudios duplicados de END GAME**~~ — decisión tomada 2026-12-15: se
+   dejan como están, sin borrar. No estorban mientras no se liste todo lo histórico.
+6. **7 empresas en `estudiosIndiceConflictos`** — revisadas 2026-12-15 comparando
+   la riqueza real de datos (`Object.keys(datos).length`, comparables, fechas de
+   edición) de cada candidato, no solo el registro del conflicto:
+   - **SOAIN, NET LOGISTIK, TYAZHMASH, A. HARTRODT, LOGWIN AIR+OCEAN, AMERICANDY**:
+     el "ganador" automático (el más recientemente actualizado) es en los seis casos
+     el que de verdad tiene más campos de `datos` y más trabajo real — la migración
+     resolvió bien estos seis, sin necesidad de tocar nada.
+   - **ACO (NIT 900662139, 2025) — mal resuelto, corregido a mano:** el ganador
+     automático era `study_1790028323233`, literalmente llamado **"Aco pruebas"**
+     (sin comparables, sin criterios), que solo ganó porque alguien lo abrió el
+     mismo 2026-12-15 (probablemente investigando el incidente de hoy — ver nota
+     arriba, es el MISMO estudio del error "Missing or insufficient permissions") y
+     el autoguardado le actualizó `actualizadoEn` a hoy, por encima de los tres
+     candidatos reales. Se reasignó `estudiosIndice/900662139-2025` (con el Admin
+     SDK, confirmación explícita del usuario) a `study_1789403587685` ("ACO
+     SOLUCIONES DE DRENAJE S A S", 51 campos de `datos`, editado activamente del
+     14 al 21 de septiembre — el candidato con más trabajo real de los cuatro). El
+     registro de `estudiosIndiceConflictos/900662139-2025` quedó actualizado con
+     `corregidoManualmente: true` y el motivo, para que quede trazado.
 7. **Verificación manual en navegador** de la UI nueva de Fase 2 — no hecha, no hay
    navegador disponible en esta sesión.
