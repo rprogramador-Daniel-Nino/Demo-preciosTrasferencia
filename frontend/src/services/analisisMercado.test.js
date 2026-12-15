@@ -8,6 +8,7 @@ import {
   proyectarPorTendencia,
   cifraODisponible,
   corridaSectorIncompleta,
+  debeRegenerarSector,
   fuenteDatosClaveSector,
   filasDatosClaveSector,
   generarApartadoMundial,
@@ -567,6 +568,36 @@ test('corridaSectorIncompleta señala la corrida vieja sin párrafo de entrada',
      encarga de ese caso, y decir «incompleta» aquí ofrecería un botón de más. */
   assert.strictEqual(corridaSectorIncompleta(null), false);
   assert.strictEqual(corridaSectorIncompleta(undefined), false);
+});
+
+test('debeRegenerarSector decide reintentar solo una vez por corrida incompleta', () => {
+  const entrada = analisisSectorEjemplo.porAnio[2025];
+  const incompletaSinIntentar = { ...entrada, narrativa: { ...entrada.narrativa } };
+  delete incompletaSinIntentar.narrativa.introduccion;
+
+  /* El bug reportado: hasta ahora esto se decidía con un Set en memoria del
+     componente (SECTOR_REGENERADO), que se reinicia en cada recarga completa del
+     navegador y por eso disparaba IA de nuevo en cada recarga para las corridas
+     que quedaron incompletas antes del 2026-08-13. */
+  assert.strictEqual(debeRegenerarSector(incompletaSinIntentar), true);
+
+  /* Ya se intentó una vez (el backend marca `intentoRegeneracionAutomatica` cuando
+     reintenta y la corrida sigue sin `narrativa.introduccion`): no se vuelve a
+     intentar sola, aunque siga incompleta — ahí entra el botón manual. */
+  const incompletaYaIntentada = { ...incompletaSinIntentar, intentoRegeneracionAutomatica: true };
+  assert.strictEqual(debeRegenerarSector(incompletaYaIntentada), false);
+
+  /* Completa: nunca hace falta regenerar, se haya intentado o no. */
+  const completa = {
+    ...entrada,
+    narrativa: { ...entrada.narrativa, introduccion: '<p>El sector mostró dinamismo en 2025.</p>' },
+  };
+  assert.strictEqual(debeRegenerarSector(completa), false);
+  assert.strictEqual(debeRegenerarSector({ ...completa, intentoRegeneracionAutomatica: true }), false);
+
+  /* Sin corrida: lo maneja el flujo de generación bajo demanda, no este. */
+  assert.strictEqual(debeRegenerarSector(null), false);
+  assert.strictEqual(debeRegenerarSector(undefined), false);
 });
 
 test('fuenteDatosClaveSector cita cada fuente una vez, con su URL y la fecha de la corrida', () => {

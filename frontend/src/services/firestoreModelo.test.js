@@ -2,16 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import { nameKey } from './comparablesEngine.js';
 import {
-  normalizarNit, anioValido, separarEstudio, docEstudio, docCliente,
+  normalizarNit, anioValido, claveEstudioIndice, docEstudioIndice, separarEstudio, docEstudio, docCliente,
   normalizarComparableHistorica, fusionarComparableHistorica, docEeff, idEeff,
+  fusionarClientesDuplicados, fusionarEeffDuplicados, fusionarComparablesDuplicadas,
   estudiosPorMigrar, aNumero, CAMPOS_SOLO_LOCALES, SELLO_ESTUDIO, sonDelEstudio, TOPE_APARICIONES,
   comparablesConEeffReutilizable, aplicarEeffGuardadoEnFila,
   aniosDelCatalogo, filtrarCatalogo, catalogoAComparablesPrevias,
   pesoAproximado, camposMasPesados, verificarTamano, TOPE_DOCUMENTO,
-  normalizarCorreo, esCorreoCompartible, agregarCompartido, quitarCompartido,
-  TOPE_COMPARTIDO, rastroPropio,
-  ROL_LECTOR, ROL_EDITOR, esRolValido, rolEnEstudio, puedeEditarEstudio,
-  accesosDe, aplicarAcceso,
+  normalizarCorreo, rastroPropio,
+  ROL_LECTOR, ROL_EDITOR, rolEnEstudio, puedeEditarEstudio,
   docChat, verificarTamanoChat, ErrorChatDemasiadoGrande, TOPE_MENSAJES_CHAT, TITULO_NUEVO_CHAT,
 } from './firestoreModelo.js';
 
@@ -67,6 +66,111 @@ test('anioValido acepta años gravables plausibles y rechaza el resto', () => {
 
 test('idEeff identifica una empresa por año gravable', () => {
   assert.strictEqual(idEeff('acmecorp', 2024), 'acmecorp_2024');
+});
+
+test('claveEstudioIndice identifica una empresa+año único, normalizando el NIT', () => {
+  /* Es la clave con la que `estudiosIndice` garantiza, a nivel de Firestore, que no
+     puede haber dos estudios para la misma empresa y año: dos formas de teclear el
+     mismo NIT tienen que producir la MISMA clave, o la unicidad no cierra. */
+  assert.strictEqual(claveEstudioIndice('900.123.456-7', 2024), '900123456-2024');
+  assert.strictEqual(claveEstudioIndice('900123456', '2024'), '900123456-2024');
+});
+
+test('claveEstudioIndice devuelve null si falta el NIT o el año no es válido', () => {
+  assert.strictEqual(claveEstudioIndice('', 2024), null);
+  assert.strictEqual(claveEstudioIndice('900123456', 'no es un año'), null);
+  assert.strictEqual(claveEstudioIndice('900123456', ''), null);
+});
+
+test('docEstudioIndice arma el documento delgado de unicidad', () => {
+  const doc = docEstudioIndice({ uid: 'uid-antonio', estudioId: 'study_123', marcaDeTiempo: AHORA });
+  assert.deepStrictEqual(doc, { uid: 'uid-antonio', estudioId: 'study_123', actualizadoEn: AHORA });
+});
+
+/* ══════ fusión de duplicados al migrar a colecciones compartidas (2026-12-14) ══════ */
+
+test('fusionarClientesDuplicados no pierde un campo que el destino tiene vacío', () => {
+  const destino = {
+    nit: '900123456', razonSocial: 'Acme S.A.S.', ciiu: '',
+    creadoPor: 'uid-a', creadoEnMs: 2000, actualizadoPor: 'uid-a', actualizadoEnMs: 2000,
+  };
+  const origen = {
+    nit: '900123456', razonSocial: 'Acme S.A.S.', ciiu: '6201', objeto: 'Desarrollo de software',
+    creadoPor: 'uid-b', creadoEnMs: 1000, actualizadoPor: 'uid-b', actualizadoEnMs: 3000,
+  };
+  const fundido = fusionarClientesDuplicados(destino, origen);
+  assert.strictEqual(fundido.ciiu, '6201');
+  assert.strictEqual(fundido.objeto, 'Desarrollo de software');
+});
+
+test('fusionarClientesDuplicados conserva la creación más antigua y la actualización más reciente', () => {
+  const destino = { nit: '900123456', razonSocial: 'Acme', creadoPor: 'uid-a', creadoEnMs: 2000, actualizadoPor: 'uid-a', actualizadoEnMs: 2000 };
+  const origen = { nit: '900123456', razonSocial: 'Acme', creadoPor: 'uid-b', creadoEnMs: 1000, actualizadoPor: 'uid-b', actualizadoEnMs: 3000 };
+  const fundido = fusionarClientesDuplicados(destino, origen);
+  assert.strictEqual(fundido.creadoPor, 'uid-b');
+  assert.strictEqual(fundido.creadoEnMs, 1000);
+  assert.strictEqual(fundido.actualizadoPor, 'uid-b');
+  assert.strictEqual(fundido.actualizadoEnMs, 3000);
+});
+
+test('fusionarClientesDuplicados con un solo lado devuelve ese lado tal cual', () => {
+  const unico = { nit: '900123456', razonSocial: 'Acme', creadoPor: 'uid-a', creadoEnMs: 1000, actualizadoPor: 'uid-a', actualizadoEnMs: 1000 };
+  assert.deepStrictEqual(fusionarClientesDuplicados(unico, null), unico);
+  assert.deepStrictEqual(fusionarClientesDuplicados(null, unico), unico);
+});
+
+test('fusionarClientesDuplicados no escribe actualizadoPor cuando el lado que gana nunca lo tuvo', () => {
+  /* Un documento de antes de que existiera ese campo no lo trae. Si el lado más
+     reciente (el que gana) es ese, el resultado no debe terminar con
+     `actualizadoPor: undefined` — Firestore rechaza `undefined` como valor. */
+  const destino = { nit: '900123456', razonSocial: 'Acme', creadoPor: 'uid-a', creadoEnMs: 2000, actualizadoEnMs: 1000 };
+  const origen = { nit: '900123456', razonSocial: 'Acme', creadoPor: 'uid-b', creadoEnMs: 1000, actualizadoPor: 'uid-b', actualizadoEnMs: 500 };
+  const fundido = fusionarClientesDuplicados(destino, origen);
+  assert.ok(!('actualizadoPor' in fundido));
+});
+
+test('fusionarEeffDuplicados completa una cifra que el destino no tiene', () => {
+  const destino = {
+    nameKey: 'acme', nombre: 'Acme', anio: 2024, ingresos: 1000,
+    creadoPor: 'uid-a', creadoEnMs: 2000, actualizadoPor: 'uid-a', actualizadoEnMs: 2000,
+  };
+  const origen = {
+    nameKey: 'acme', nombre: 'Acme', anio: 2024, costos: 600,
+    creadoPor: 'uid-b', creadoEnMs: 1000, actualizadoPor: 'uid-b', actualizadoEnMs: 1000,
+  };
+  const fundido = fusionarEeffDuplicados(destino, origen);
+  assert.strictEqual(fundido.ingresos, 1000);
+  assert.strictEqual(fundido.costos, 600);
+});
+
+test('fusionarEeffDuplicados une los hallazgos de los dos sin repetir', () => {
+  const destino = {
+    nameKey: 'acme', nombre: 'Acme', anio: 2024, hallazgos: ['sin nota de partes relacionadas'],
+    creadoPor: 'uid-a', creadoEnMs: 1000, actualizadoPor: 'uid-a', actualizadoEnMs: 1000,
+  };
+  const origen = {
+    nameKey: 'acme', nombre: 'Acme', anio: 2024, hallazgos: ['sin nota de partes relacionadas', 'EEFF sin dictamen'],
+    creadoPor: 'uid-b', creadoEnMs: 1000, actualizadoPor: 'uid-b', actualizadoEnMs: 1000,
+  };
+  const fundido = fusionarEeffDuplicados(destino, origen);
+  assert.deepStrictEqual(fundido.hallazgos, ['sin nota de partes relacionadas', 'EEFF sin dictamen']);
+});
+
+test('fusionarComparablesDuplicadas une años y apariciones de los dos catálogos', () => {
+  const destino = {
+    nombre: 'Acme Inc.', nameKey: 'acme-inc', anios: [2023], pais: '',
+    apariciones: [{ estudioId: 's1', anio: 2023, archivo: 'a.pdf' }],
+    creadoPor: 'uid-a', creadoEnMs: 1000, actualizadoPor: 'uid-a', actualizadoEnMs: 1000,
+  };
+  const origen = {
+    nombre: 'Acme Inc.', nameKey: 'acme-inc', anios: [2024], pais: 'Estados Unidos',
+    apariciones: [{ estudioId: 's2', anio: 2024, archivo: 'b.pdf' }],
+    creadoPor: 'uid-b', creadoEnMs: 500, actualizadoPor: 'uid-b', actualizadoEnMs: 2000,
+  };
+  const fundido = fusionarComparablesDuplicadas(destino, origen);
+  assert.deepStrictEqual(fundido.anios, [2024, 2023]);
+  assert.strictEqual(fundido.pais, 'Estados Unidos');
+  assert.strictEqual(fundido.apariciones.length, 2);
 });
 
 /* ══════ separación nube / navegador ══════ */
@@ -275,67 +379,21 @@ test('verificarTamano devuelve el peso cuando cabe, para poder vigilarlo', () =>
   assert.ok(bytes > 0 && bytes < TOPE_DOCUMENTO);
 });
 
-/* ══════ compartir un estudio ══════
-   Los estudios son privados de cada consultor —antes eran comunes y el equipo se
-   pisaba— y compartir es una decisión explícita por estudio. Se comparte por correo
-   porque no hay directorio del equipo: nadie puede averiguar el uid de un compañero. */
+/* ══════ acceso directo a un estudio ajeno ══════
+   El opt-in de compartir uno a uno (`CompartirEstudio.jsx`) se retiró el 2026-12-14:
+   con estudios compartidos entre todo el equipo, cualquier `esMiembro()` ya tiene
+   acceso, así que no hace falta conceder nada por correo. Lo que queda de
+   `compartidoCon`/`editores` es solo lo que `leerEstudioCompartido`/
+   `guardarEstudioCompartido` (firestoreRepo.js) siguen necesitando para abrir el
+   estudio de otro consultor directamente por su `uid` — y lo que un documento
+   guardado antes de ese retiro todavía trae, que `docEstudio` sigue aceptando sin
+   que signifique nada para el acceso. */
 
 const DOM = 'crconsultorescolombia.com';
-const OPCIONES = { correoPropio: 'antonio@' + DOM };
 
 test('normalizarCorreo deja el correo como lo comparan las reglas', () => {
   assert.strictEqual(normalizarCorreo('  Juan.Mendez@CRConsultoresColombia.COM '), 'juan.mendez@crconsultorescolombia.com');
   assert.strictEqual(normalizarCorreo(null), '');
-});
-
-test('esCorreoCompartible acepta cualquier correo con forma válida', () => {
-  /* Ya no se exige el dominio corporativo: entra cualquier cuenta de Google, así que
-     restringir a quién se comparte dejaría fuera a gente que sí puede iniciar sesión. */
-  assert.ok(esCorreoCompartible('juan@' + DOM));
-  assert.ok(esCorreoCompartible('  JUAN@' + DOM.toUpperCase() + ' '));
-  assert.ok(esCorreoCompartible('alguien@gmail.com'));
-});
-
-test('esCorreoCompartible rechaza lo que no tiene forma de correo', () => {
-  /* Solo ataja el error de tecleo: guardar un acceso que nunca serviría es peor que
-     avisar al momento. */
-  assert.ok(!esCorreoCompartible('no-es-un-correo'));
-  assert.ok(!esCorreoCompartible('falta@dominio'), 'un dominio sin punto no sirve');
-  assert.ok(!esCorreoCompartible('@solo-dominio.com'));
-  assert.ok(!esCorreoCompartible(''));
-});
-
-test('agregarCompartido habilita a cualquier cuenta de Google', () => {
-  const { lista, error } = agregarCompartido([], 'Juan@' + DOM, OPCIONES);
-  assert.strictEqual(error, null);
-  assert.deepStrictEqual(lista, ['juan@' + DOM], 'se guarda normalizado');
-
-  const externo = agregarCompartido([], 'Revisor@Gmail.com', OPCIONES);
-  assert.strictEqual(externo.error, null);
-  assert.deepStrictEqual(externo.lista, ['revisor@gmail.com']);
-});
-
-test('agregarCompartido rechaza un correo mal escrito, con motivo', () => {
-  const { lista, error } = agregarCompartido([], 'juan(arroba)algo', OPCIONES);
-  assert.match(error, /correo válido/);
-  assert.deepStrictEqual(lista, [], 'y no toca la lista');
-});
-
-test('agregarCompartido no deja compartir consigo mismo ni repetir', () => {
-  assert.match(agregarCompartido([], 'antonio@' + DOM, OPCIONES).error, /ya es suyo/);
-  assert.match(agregarCompartido(['juan@' + DOM], 'JUAN@' + DOM, OPCIONES).error, /Ya tiene acceso/,
-    'la comparación es insensible a mayúsculas');
-});
-
-test('agregarCompartido respeta el tope que verifican las reglas', () => {
-  const llena = Array.from({ length: TOPE_COMPARTIDO }, (_, i) => `p${i}@${DOM}`);
-  const { error } = agregarCompartido(llena, 'otro@' + DOM, OPCIONES);
-  assert.match(error, new RegExp(String(TOPE_COMPARTIDO)));
-});
-
-test('quitarCompartido retira el acceso sin tocar a los demás', () => {
-  const lista = quitarCompartido(['juan@' + DOM, 'daniel@' + DOM], 'JUAN@' + DOM);
-  assert.deepStrictEqual(lista, ['daniel@' + DOM]);
 });
 
 test('docEstudio no comparte con nadie por omisión', () => {
@@ -373,13 +431,6 @@ test('docEstudio normaliza y deduplica la lista antes de escribirla', () => {
 const JUAN = 'juan@' + DOM;
 const DANIEL = 'daniel@' + DOM;
 
-test('esRolValido acepta los dos niveles y nada más', () => {
-  assert.ok(esRolValido(ROL_LECTOR));
-  assert.ok(esRolValido(ROL_EDITOR));
-  assert.ok(!esRolValido('dueño'), 'ser dueño no es un nivel que se conceda');
-  assert.ok(!esRolValido(''));
-});
-
 test('rolEnEstudio distingue quién consulta, quién edita y quién no entra', () => {
   const datos = { compartidoCon: [JUAN, DANIEL], editores: [DANIEL] };
   assert.strictEqual(rolEnEstudio(datos, JUAN), ROL_LECTOR);
@@ -405,68 +456,6 @@ test('puedeEditarEstudio solo es cierto para el nivel de edición', () => {
   const datos = { compartidoCon: [JUAN, DANIEL], editores: [DANIEL] };
   assert.ok(puedeEditarEstudio(datos, DANIEL));
   assert.ok(!puedeEditarEstudio(datos, JUAN), 'consultar no es editar');
-});
-
-test('accesosDe enumera a cada persona con su nivel', () => {
-  const datos = { compartidoCon: [JUAN, DANIEL], editores: [DANIEL] };
-  assert.deepStrictEqual(accesosDe(datos), [
-    { correo: JUAN, rol: ROL_LECTOR },
-    { correo: DANIEL, rol: ROL_EDITOR },
-  ]);
-  assert.deepStrictEqual(accesosDe({}), []);
-});
-
-test('aplicarAcceso concede consulta y edición por separado', () => {
-  const soloLectura = aplicarAcceso({}, JUAN, { rol: ROL_LECTOR, correoPropio: USUARIO.correo });
-  assert.strictEqual(soloLectura.error, null);
-  assert.deepStrictEqual(soloLectura.compartidoCon, [JUAN]);
-  assert.deepStrictEqual(soloLectura.editores, [], 'consultar no agrega a la lista de edición');
-
-  const conEdicion = aplicarAcceso({}, DANIEL, { rol: ROL_EDITOR, correoPropio: USUARIO.correo });
-  assert.deepStrictEqual(conEdicion.compartidoCon, [DANIEL],
-    'quien edita también tiene que estar entre los habilitados, o las reglas rechazan el documento');
-  assert.deepStrictEqual(conEdicion.editores, [DANIEL]);
-});
-
-test('aplicarAcceso sube y baja de nivel a quien ya tenía acceso', () => {
-  const sube = aplicarAcceso({ compartidoCon: [JUAN], editores: [] }, JUAN, { rol: ROL_EDITOR });
-  assert.strictEqual(sube.error, null, 'cambiar de nivel es la operación normal, no un intento repetido');
-  assert.deepStrictEqual(sube.compartidoCon, [JUAN], 'y no lo duplica entre los habilitados');
-  assert.deepStrictEqual(sube.editores, [JUAN]);
-
-  const baja = aplicarAcceso({ compartidoCon: [JUAN], editores: [JUAN] }, JUAN, { rol: ROL_LECTOR });
-  assert.strictEqual(baja.error, null);
-  assert.deepStrictEqual(baja.compartidoCon, [JUAN], 'bajar a consulta no retira el acceso');
-  assert.deepStrictEqual(baja.editores, []);
-});
-
-test('aplicarAcceso avisa cuando el nivel pedido es el que ya tenía', () => {
-  const lector = aplicarAcceso({ compartidoCon: [JUAN], editores: [] }, JUAN, { rol: ROL_LECTOR });
-  assert.match(lector.error, /Ya puede consultar/);
-  const editor = aplicarAcceso({ compartidoCon: [JUAN], editores: [JUAN] }, JUAN, { rol: ROL_EDITOR });
-  assert.match(editor.error, /Ya puede editar/);
-});
-
-test('aplicarAcceso retira a la persona de las dos listas', () => {
-  const fuera = aplicarAcceso({ compartidoCon: [JUAN, DANIEL], editores: [DANIEL] }, DANIEL, { quitar: true });
-  assert.deepStrictEqual(fuera.compartidoCon, [JUAN]);
-  assert.deepStrictEqual(fuera.editores, [],
-    'dejarlo en la lista de edición le devolvería permiso de escritura al volver a compartir');
-});
-
-test('aplicarAcceso sigue rechazando lo que rechazaba compartir', () => {
-  const propio = aplicarAcceso({}, USUARIO.correo, { rol: ROL_EDITOR, correoPropio: USUARIO.correo });
-  assert.match(propio.error, /ya es suyo/);
-  const malEscrito = aplicarAcceso({}, 'juan(arroba)algo', { rol: ROL_EDITOR });
-  assert.match(malEscrito.error, /correo válido/);
-  const llena = { compartidoCon: Array.from({ length: TOPE_COMPARTIDO }, (_, i) => `p${i}@${DOM}`), editores: [] };
-  assert.match(aplicarAcceso(llena, 'otro@' + DOM, { rol: ROL_LECTOR }).error, new RegExp(String(TOPE_COMPARTIDO)));
-});
-
-test('aplicarAcceso no acepta un nivel que no existe', () => {
-  const raro = aplicarAcceso({}, JUAN, { rol: 'administrador', correoPropio: USUARIO.correo });
-  assert.match(raro.error, /nivel de acceso/);
-  assert.deepStrictEqual(raro.compartidoCon, []);
 });
 
 test('docEstudio guarda la lista de editores junto a la de habilitados', () => {

@@ -32,8 +32,9 @@ import {
   docEstudio, docCliente, docEeff, idEeff, normalizarNit, anioValido, aNumero,
   normalizarComparableHistorica, fusionarComparableHistorica, separarEstudio,
   verificarTamano, rastroPropio,
-  aplicarAcceso, accesosDe, rolEnEstudio, puedeEditarEstudio, ROL_LECTOR,
+  rolEnEstudio, puedeEditarEstudio,
   docChat, verificarTamanoChat,
+  claveEstudioIndice, docEstudioIndice,
 } from './firestoreModelo';
 import { diccionarioVacio } from './vocabularioEeff';
 
@@ -44,9 +45,29 @@ const EEFF = 'eeffComparables';
 const ANALISIS_MERCADO = 'analisisMercado';
 const ANALISIS_SECTOR = 'analisisSector';
 const CHATS = 'chats';
+const ESTUDIOS_INDICE = 'estudiosIndice';
 
-/* Colecciones del modelo compartido anterior, para la migración. */
-const COLECCIONES_MIGRABLES = [ESTUDIOS, CLIENTES, COMPARABLES, EEFF];
+/* Decisión del 2026-12-14 ("estudios compartidos"): `clientes`, `comparablesHistoricas`
+   y `eeffComparables` dejan de estar bajo `usuarios/{uid}/…` y vuelven a ser colecciones
+   compartidas en la raíz — son documentos pequeños y ya tienen lógica de fusión segura
+   (`docCliente`, `fusionarComparableHistorica`, `docEeff`). `estudios` NO se mueve: pesa
+   demasiado (hasta 1 MiB) para migrarlo, así que se queda en `usuarios/{uid}/estudios/
+   {id}` y gana en su lugar `estudiosIndice/{NIT}-{anio}`, un documento delgado que sí
+   vive en la raíz y es lo que de verdad cierra la unicidad empresa+año (ver
+   `crearEstudioConIndice`). */
+const COLECCIONES_COMPARTIDAS = new Set([CLIENTES, COMPARABLES, EEFF]);
+
+/* Colecciones del modelo compartido anterior al 2026-08-03 que todavía pueden tener
+   documentos sin recuperar, para la migración de `migrarDesdeRaiz`. Ya NO incluye
+   `clientes`/`comparablesHistoricas`/`eeffComparables`: esas volvieron a ser la
+   colección compartida de verdad (ver COLECCIONES_COMPARTIDAS), así que un documento
+   que quedó en su raíz desde entonces ya está en el sitio correcto y no hay que
+   moverlo a ningún `usuarios/{uid}/…` — lo que falta migrar en esa dirección es,
+   en cambio, lo que un consultor guardó bajo su propio `usuarios/{uid}/clientes/…`
+   mientras esas colecciones eran privadas: ese es un recorrido en el sentido
+   CONTRARIO (privado → compartido) y lo hace `scripts/migrar-estudios-compartidos.js`,
+   no esta función. */
+const COLECCIONES_MIGRABLES = [ESTUDIOS];
 
 /** Identificador del dueño del espacio, exigido de forma explícita. */
 function uidDe(usuario) {
@@ -57,8 +78,17 @@ function uidDe(usuario) {
   return uid;
 }
 
-const coleccion = (usuario, nombre) => collection(db, 'usuarios', uidDe(usuario), nombre);
-const documento = (usuario, nombre, id) => doc(db, 'usuarios', uidDe(usuario), nombre, id);
+/* `usuario` se exige incluso para las colecciones compartidas: no hay lectura ni
+   escritura de datos del sistema sin sesión, aunque la ruta resultante ya no lleve
+   su uid. */
+const coleccion = (usuario, nombre) => {
+  const uid = uidDe(usuario);
+  return COLECCIONES_COMPARTIDAS.has(nombre) ? collection(db, nombre) : collection(db, 'usuarios', uid, nombre);
+};
+const documento = (usuario, nombre, id) => {
+  const uid = uidDe(usuario);
+  return COLECCIONES_COMPARTIDAS.has(nombre) ? doc(db, nombre, id) : doc(db, 'usuarios', uid, nombre, id);
+};
 
 /* Los hilos de chat cuelgan del estudio al que pertenecen, no de una colección plana
    como las demás: hay varios por estudio y ninguno tiene sentido fuera de él. */
@@ -186,11 +216,17 @@ export async function guardarEstudio(id, study, usuario) {
   const referencia = documento(usuario, ESTUDIOS, id);
   const previo = await metaPrevia(usuario, ESTUDIOS, id);
 
-  /* Con editores habilitados, otra persona puede estar escribiendo el mismo documento:
-     se pasa por la transacción que lo comprueba. Sin ellos nadie más puede, y el
-     guardado va directo —el autoguardado dispara con cada cambio y la lectura extra se
-     pagaría en todos los estudios, que en su mayoría no se comparten. */
-  if (previo && (previo.editores || []).length) {
+  /* Antes esto solo pasaba por la transacción de conflicto cuando el estudio tenía
+     `editores` habilitados (compartido uno a uno con `CompartirEstudio.jsx`). Con
+     estudios compartidos entre todo el equipo (2026-12-14) cualquier estudio YA
+     guardado puede estar siendo editado por otra persona, no solo los que alguien
+     marcó como compartidos explícitamente — así que ahora se pasa SIEMPRE que ya
+     exista, y el atajo directo (sin transacción) queda solo para la primera vez que
+     se guarda un estudio nuevo, que por definición nadie más puede estar tocando
+     todavía. Esto añade una lectura+transacción a cada autoguardado en vez de un
+     `setDoc` directo: medir el costo real en vivo antes de dar esto por cerrado
+     (ver "Review Focus" del plan de implementación). */
+  if (previo) {
     return escribirEstudioSinPisar({ referencia, duenoUid: uid, id, study, usuario });
   }
 
@@ -200,11 +236,66 @@ export async function guardarEstudio(id, study, usuario) {
      para saber qué sacar. */
   verificarTamano(documentoNuevo);
   await setDoc(referencia, documentoNuevo);
-  /* Se recuerda con lo que ya había: `serverTimestamp()` es un centinela, no una
-     fecha, y guardarlo en el caché haría fallar la comparación de inmutabilidad en
-     el guardado siguiente. */
-  if (previo) recordarMeta(uid, ESTUDIOS, id, { ...previo });
   return { id, conflicto: false };
+}
+
+/**
+ * Crea un estudio NUEVO garantizando, en la misma transacción, que no exista ya uno
+ * para la misma empresa (NIT) y año gravable: ese es el cierre de unicidad del Cambio
+ * 1 (ver `estudiosIndice` en el spec) — `estudiosIndice/{NIT}-{anio}` es un documento
+ * que Firestore solo deja crear una vez, así que la segunda transacción que lo intenta
+ * pierde la carrera y se entera en el acto, no después por un `listarEstudios` que
+ * muestre dos filas para la misma empresa+año.
+ *
+ * Reemplaza a `guardarEstudio` SOLO en el camino de creación (el flujo de la bandeja,
+ * Fase 2): `guardarEstudio` sigue siendo el del autoguardado de un estudio que ya
+ * existe. Si el estudio no trae todavía un NIT o un año gravable utilizables —no
+ * debería pasar desde la bandeja nueva, que los pide antes de ofrecer "Crear"— se
+ * lanza en vez de crear un estudio sin ancla de unicidad.
+ *
+ * @returns {Promise<{id, error}>} `error` es `'ya existe'` cuando la empresa+año ya
+ *          tiene un estudio (de cualquier consultor); en ese caso no se escribió nada.
+ */
+export async function crearEstudioConIndice(id, study, usuario) {
+  const uid = uidDe(usuario);
+  const clave = claveEstudioIndice(study && study.nit, study && study.anio);
+  if (!clave) {
+    throw new Error(
+      'Falta un NIT o un año gravable válidos: no se puede crear el estudio sin saber ' +
+      'a qué empresa y año pertenece.'
+    );
+  }
+  const referenciaEstudio = documento(usuario, ESTUDIOS, id);
+  const referenciaIndice = doc(db, ESTUDIOS_INDICE, clave);
+  const marca = serverTimestamp();
+
+  const resultado = await runTransaction(db, async (tx) => {
+    /* El índice se lee primero: si ya existe, no se toca el estudio ni se gasta esa
+       escritura. El orden importa porque Firestore exige que toda lectura de una
+       transacción vaya antes que su primera escritura. */
+    const indiceExistente = await tx.get(referenciaIndice);
+    if (indiceExistente.exists()) {
+      return { error: 'ya existe', existente: indiceExistente.data() };
+    }
+    const documentoNuevo = docEstudio({ study, usuario, previo: null, marcaDeTiempo: marca });
+    verificarTamano(documentoNuevo);
+    tx.set(referenciaEstudio, documentoNuevo);
+    tx.set(referenciaIndice, docEstudioIndice({ uid, estudioId: id, marcaDeTiempo: marca }));
+    return { error: null };
+  });
+
+  return { id, ...resultado };
+}
+
+/** El índice de unicidad de una empresa+año, o `null` si todavía no existe estudio
+ *  para esa combinación (de ningún consultor). Es la consulta barata para "¿ya existe
+ *  un estudio de esta empresa en este año?" que usa la bandeja (Fase 2): no hace falta
+ *  un `collectionGroup` sobre `estudios` para resolver esa pregunta. */
+export async function buscarEstudioIndice(nit, anio) {
+  const clave = claveEstudioIndice(nit, anio);
+  if (!clave) return null;
+  const instantanea = await getDoc(doc(db, ESTUDIOS_INDICE, clave));
+  return instantanea.exists() ? instantanea.data() : null;
 }
 
 export async function leerEstudio(id, usuario) {
@@ -276,11 +367,6 @@ export async function leerFilaIndice(id, usuario) {
   return filaIndice(id, datos);
 }
 
-export async function borrarEstudio(id, usuario) {
-  await deleteDoc(documento(usuario, ESTUDIOS, id));
-  cacheMeta.delete(claveCache(uidDe(usuario), ESTUDIOS, id));
-}
-
 /* ══════════════════════ chat del asistente (por estudio) ══════════════════════ */
 
 /** Hilos de chat de un estudio, del más reciente al más antiguo. */
@@ -330,59 +416,6 @@ export async function renombrarChat(usuario, estudioId, chatId, tituloNuevo) {
     actualizadoPor: uidDe(usuario),
     actualizadoEn: serverTimestamp(),
   });
-}
-
-/* ══════════════════════ compartir un estudio ══════════════════════ */
-
-/** Quién tiene acceso hoy a este estudio y con qué nivel: `[{correo, rol}]`. */
-export async function leerAccesos(id, usuario) {
-  const instantanea = await getDoc(documento(usuario, ESTUDIOS, id));
-  if (!instantanea.exists()) return [];
-  return accesosDe(instantanea.data());
-}
-
-/**
- * Habilita, cambia de nivel o retira a una persona en un estudio. Devuelve los accesos
- * resultantes, o el motivo por el que no se pudo.
- *
- * Se escribe con transacción y no con el estudio en memoria: el permiso no es un dato
- * del informe, y un autoguardado disparado a la vez no debe poder pisar la lista de
- * accesos ni al contrario.
- */
-export async function cambiarCompartido(id, correo, usuario, { quitar = false, rol = ROL_LECTOR } = {}) {
-  const referencia = documento(usuario, ESTUDIOS, id);
-  try {
-    return await runTransaction(db, async (tx) => {
-      const instantanea = await tx.get(referencia);
-      if (!instantanea.exists()) return { error: 'El estudio no existe en la nube todavía.' };
-      const datos = instantanea.data();
-
-      const cambio = aplicarAcceso(datos, correo, { rol, quitar, correoPropio: usuario.correo });
-      const lista = cambio.compartidoCon;
-      const editores = cambio.editores;
-      if (cambio.error) return { error: cambio.error, accesos: accesosDe(datos) };
-
-      const documentoNuevo = docEstudio({
-        /* `datos.datos` es el estudio tal como está en la nube: se reescribe igual, y
-           solo cambia la lista. Tomarlo de la memoria del navegador podría subir una
-           versión distinta de la que hay guardada. */
-        study: datos.datos || {},
-        usuario,
-        previo: datos,
-        marcaDeTiempo: serverTimestamp(),
-        compartidoCon: lista,
-        editores,
-      });
-      tx.set(referencia, documentoNuevo);
-      /* El caché tiene que quedarse con las listas nuevas: es de donde las toma el
-         autoguardado siguiente para conservarlas. */
-      recordarMeta(uidDe(usuario), ESTUDIOS, id, { ...datos, compartidoCon: lista, editores });
-      return { accesos: accesosDe(documentoNuevo), error: null };
-    });
-  } catch (err) {
-    console.error('[compartir] no se pudo cambiar el acceso de ' + id, err);
-    return { error: (err && err.message) || 'No se pudo cambiar el acceso.' };
-  }
 }
 
 /**
@@ -525,7 +558,19 @@ export async function leerCliente(nit, usuario) {
   return instantanea.exists() ? { id: instantanea.id, ...instantanea.data() } : null;
 }
 
-/** Estudios de un mismo contribuyente, del más reciente al más antiguo. */
+/**
+ * Estudios de un mismo contribuyente, del más reciente al más antiguo.
+ *
+ * TODO (Fase 2, Cambio 2 — bandeja): sigue limitada a `coleccion(usuario, ESTUDIOS)`,
+ * es decir, solo ve los estudios del consultor en sesión. Con estudios compartidos
+ * entre todo el equipo eso ya no es cierto en general —el estudio de este
+ * contribuyente puede estar bajo el `usuarios/{uid}/estudios` de OTRO consultor—, pero
+ * ampliarla a un `collectionGroup` aquí dejaría `Clientes.jsx` ofreciendo abrir
+ * estudios que `selectStudy(id)` no sabe localizar (solo busca en el espacio propio):
+ * sería una mitad de arreglo que rompe el botón «abrir». La Fase 2 ya va a rediseñar
+ * cómo se abre un estudio ajeno (reutilizando `leerEstudioCompartido`/`duenoUid`,
+ * igual que la bandeja de "compartidos conmigo"); este TODO se cierra ahí, no antes.
+ */
 export async function estudiosDelCliente(nit, usuario, tope = 20) {
   const clave = normalizarNit(nit);
   if (!clave) return [];

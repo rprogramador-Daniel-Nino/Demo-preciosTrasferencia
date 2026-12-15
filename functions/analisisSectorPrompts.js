@@ -382,12 +382,23 @@ function armarEntradaAnio({ datosVerificados, narrativa, ahora }) {
   };
   if (typeof narrativa.introduccion === 'string') narrativaEntrada.introduccion = narrativa.introduccion;
 
-  return {
+  const entrada = {
     actualizadoEn: ahora,
     tituloSector: narrativa.tituloSector,
     datosClaveTabla: datosVerificados.datosClaveTabla,
     narrativa: narrativaEntrada,
   };
+
+  /* Un intento —el primero o uno de regeneración, da igual: para el frontend
+     (`debeRegenerarSector`, en frontend/src/services/analisisMercado.js) es el
+     mismo mecanismo automático único— que sigue sin párrafo de entrada ya no se
+     reintenta solo: queda el botón manual «Regenerar III.C». Sin esta marca
+     persistida en Firestore, esa memoria vivía en un Set del navegador que una
+     recarga completa borraba, y por eso el síntoma reportado era gasto de IA en
+     cada recarga para las corridas que quedaron incompletas. */
+  if (typeof narrativa.introduccion !== 'string') entrada.intentoRegeneracionAutomatica = true;
+
+  return entrada;
 }
 
 module.exports = {

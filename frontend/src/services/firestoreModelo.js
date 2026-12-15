@@ -223,60 +223,19 @@ export function normalizarCorreo(correo) {
   return String(correo || '').trim().toLowerCase();
 }
 
-/**
- * ¿Tiene forma de correo? Ya no se exige un dominio concreto: entra cualquier cuenta de
- * Google, así que restringir a quién se comparte dejaría fuera a personas que sí pueden
- * iniciar sesión. Se valida solo la forma, con un dominio de al menos dos partes, para
- * atajar el error de tecleo antes de guardar un acceso que nunca serviría.
- */
-export function esCorreoCompartible(correo) {
-  const limpio = normalizarCorreo(correo);
-  return /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(limpio);
-}
-
-/**
- * Añade un correo a la lista de habilitados, sin repetir y respetando el tope.
- * Devuelve la lista nueva y por qué, si no se pudo.
- */
-export function agregarCompartido(lista, correo, { correoPropio } = {}) {
-  const actual = (lista || []).map(normalizarCorreo).filter(Boolean);
-  const limpio = normalizarCorreo(correo);
-  if (!limpio) return { lista: actual, error: 'Escriba el correo de la persona.' };
-  if (!esCorreoCompartible(limpio)) {
-    return { lista: actual, error: 'Ese no parece un correo válido.' };
-  }
-  if (limpio === normalizarCorreo(correoPropio)) {
-    return { lista: actual, error: 'El estudio ya es suyo: no hace falta compartirlo consigo mismo.' };
-  }
-  if (actual.includes(limpio)) {
-    return { lista: actual, error: 'Ya tiene acceso a este estudio.' };
-  }
-  if (actual.length >= TOPE_COMPARTIDO) {
-    return { lista: actual, error: `No se puede compartir con más de ${TOPE_COMPARTIDO} personas.` };
-  }
-  return { lista: [...actual, limpio], error: null };
-}
-
-/** Retira un correo de la lista de habilitados. */
-export function quitarCompartido(lista, correo) {
-  const limpio = normalizarCorreo(correo);
-  return (lista || []).map(normalizarCorreo).filter(c => c && c !== limpio);
-}
-
 /* ── roles de acceso ──
-   Dos niveles: consultar y modificar. Se guardan en DOS listas y no en una lista de
-   objetos `{correo, rol}` a propósito: «Compartidos conmigo» es una consulta de grupo
-   de colecciones con `array-contains` sobre `compartidoCon`, y `array-contains` exige
-   igualdad exacta del elemento —con objetos habría que conocer el rol de antemano para
-   poder preguntar, y la consulta dejaría de encontrar a nadie—. Así `compartidoCon`
-   sigue siendo la lista completa de habilitados, el índice de grupo ya desplegado sirve
-   sin cambios, y `editores` es el subconjunto que además puede escribir. */
+   Quedan solo para `leerEstudioCompartido`/`guardarEstudioCompartido`
+   (firestoreRepo.js), que abren el estudio de otro consultor directamente por su
+   `uid` — p. ej. al restaurar la sesión de quien lo tenía abierto así antes del
+   2026-12-14. El opt-in que las alimentaba (`CompartirEstudio.jsx`,
+   `aplicarAcceso`/`agregarCompartido`/`quitarCompartido`/`esRolValido`/
+   `esCorreoCompartible`) se retiró ese día: con estudios compartidos entre todo el
+   equipo, cualquier `esMiembro()` ya tiene acceso y no hay nada que conceder. Dos
+   niveles y no uno porque un documento guardado antes del retiro puede traer
+   `editores` como subconjunto de `compartidoCon`, y `rolEnEstudio` todavía necesita
+   distinguirlos para no tratar a un simple habilitado como si pudiera escribir. */
 export const ROL_LECTOR = 'lector';
 export const ROL_EDITOR = 'editor';
-
-export function esRolValido(rol) {
-  return rol === ROL_LECTOR || rol === ROL_EDITOR;
-}
 
 /** Rol de un correo en un estudio, o null si no tiene acceso concedido. */
 export function rolEnEstudio(datos, correo) {
@@ -295,67 +254,6 @@ export function rolEnEstudio(datos, correo) {
  */
 export function puedeEditarEstudio(datos, correo) {
   return rolEnEstudio(datos, correo) === ROL_EDITOR;
-}
-
-/** Los accesos concedidos hoy, en el orden en que se fueron dando. */
-export function accesosDe(datos) {
-  const habilitados = [...new Set(((datos && datos.compartidoCon) || []).map(normalizarCorreo).filter(Boolean))];
-  return habilitados.map(correo => ({ correo, rol: rolEnEstudio(datos, correo) }));
-}
-
-/**
- * Concede, cambia o retira el acceso de una persona. Devuelve las dos listas
- * resultantes y el motivo si no se pudo.
- *
- * Cambiar el rol de quien ya está habilitado NO es un error —es la operación normal de
- * pasar a alguien de consulta a edición—, así que solo se rechaza cuando el rol pedido
- * es el que ya tenía.
- */
-export function aplicarAcceso(accesos, correo, { rol = ROL_LECTOR, quitar = false, correoPropio } = {}) {
-  const habilitados = (((accesos && accesos.compartidoCon) || [])).map(normalizarCorreo).filter(Boolean);
-  const editores = (((accesos && accesos.editores) || [])).map(normalizarCorreo).filter(Boolean);
-  const limpio = normalizarCorreo(correo);
-
-  /* Retirar limpia las dos listas: quien pierde el acceso no puede quedarse en la de
-     edición, o volvería a entrar con permiso de escritura si se le vuelve a compartir. */
-  if (quitar) {
-    return {
-      compartidoCon: quitarCompartido(habilitados, limpio),
-      editores: quitarCompartido(editores, limpio),
-      error: null,
-    };
-  }
-
-  if (!esRolValido(rol)) {
-    return { compartidoCon: habilitados, editores, error: 'Ese nivel de acceso no existe.' };
-  }
-
-  const yaEstaba = habilitados.includes(limpio);
-  const eraEditor = editores.includes(limpio);
-  const seraEditor = rol === ROL_EDITOR;
-
-  if (yaEstaba && eraEditor === seraEditor) {
-    return {
-      compartidoCon: habilitados,
-      editores,
-      error: seraEditor ? 'Ya puede editar este estudio.' : 'Ya puede consultar este estudio.',
-    };
-  }
-
-  let listaNueva = habilitados;
-  if (!yaEstaba) {
-    /* La forma del correo, el tope y el «no consigo mismo» los sigue resolviendo
-       `agregarCompartido`: es la misma puerta de entrada de antes. */
-    const resultado = agregarCompartido(habilitados, limpio, { correoPropio });
-    if (resultado.error) return { compartidoCon: habilitados, editores, error: resultado.error };
-    listaNueva = resultado.lista;
-  }
-
-  return {
-    compartidoCon: listaNueva,
-    editores: seraEditor ? [...editores, limpio] : quitarCompartido(editores, limpio),
-    error: null,
-  };
 }
 
 /**
@@ -540,6 +438,151 @@ export function fusionarComparableHistorica({ existente, entrante, aparicion, us
 /** Identificador del registro de estados financieros: una empresa por año gravable. */
 export function idEeff(clave, anio) {
   return `${String(clave || '').slice(0, 200)}_${anio}`;
+}
+
+/**
+ * Clave de `estudiosIndice`: lo único que garantiza, a nivel de Firestore, que no
+ * puede haber dos estudios de la misma empresa y año — la segunda transacción que
+ * intenta crear el mismo documento de índice topa con el que ya existe. Por eso el
+ * NIT se normaliza aquí igual que en el resto del sistema: dos formas de teclear el
+ * mismo NIT tienen que producir la misma clave, o dos estudios "distintos" (900.123.456-7
+ * y 900123456) pasarían la unicidad sin chocar.
+ *
+ * @returns {string|null} `null` si el NIT o el año no son utilizables — nunca una
+ *          clave a medias que coincida por accidente con otra.
+ */
+export function claveEstudioIndice(nit, anio) {
+  const nitNorm = normalizarNit(nit);
+  const anioNum = anioValido(anio);
+  if (!nitNorm || !anioNum) return null;
+  return `${nitNorm}-${anioNum}`;
+}
+
+/**
+ * Documento de `estudiosIndice/{clave}`: delgado a propósito, solo lo que hace falta
+ * para la unicidad y para decir a quién pertenece el estudio
+ * (`usuarios/{uid}/estudios/{estudioId}`) — el documento pesado sigue viviendo ahí,
+ * no aquí.
+ */
+export function docEstudioIndice({ uid, estudioId, marcaDeTiempo }) {
+  return { uid, estudioId, actualizadoEn: marcaDeTiempo };
+}
+
+/**
+ * Fusiona dos documentos de `clientes` para el mismo NIT que quedaron duplicados por
+ * haberse creado bajo el `usuarios/{uid}` de dos consultores distintos antes de que
+ * la colección volviera a ser compartida (2026-12-14). Solo la usa
+ * `scripts/migrar-estudios-compartidos.js` — el guardado en vivo (`docCliente`)
+ * escribe directo a la colección compartida y no puede producir este duplicado.
+ *
+ * Mismo criterio de fusión que el resto del sistema (`fusionarComparableHistorica`):
+ * lo que ya hay no se pierde, un campo vacío se completa con el del otro lado, se
+ * conserva la creación más antigua y la actualización más reciente. Las fechas
+ * viajan en milisegundos (`creadoEnMs`/`actualizadoEnMs`), no como `Timestamp` de
+ * Firestore, para que la función sea pura y comprobable sin el SDK — la conversión
+ * de ida y vuelta es cosa del script que la llama.
+ */
+export function fusionarClientesDuplicados(destino, origen) {
+  if (!destino) return origen;
+  if (!origen) return destino;
+  const base = destino.creadoEnMs <= origen.creadoEnMs ? destino : origen;
+  const ultimo = destino.actualizadoEnMs >= origen.actualizadoEnMs ? destino : origen;
+  const doc = {
+    nit: destino.nit || origen.nit,
+    razonSocial: destino.razonSocial || origen.razonSocial,
+    creadoPor: base.creadoPor,
+    creadoEnMs: base.creadoEnMs,
+    actualizadoEnMs: ultimo.actualizadoEnMs,
+  };
+  // `actualizadoPor` es opcional (no está en `tieneTodos` de `clienteValido`): un
+  // documento de antes de que existiera ese campo no lo trae, y copiarlo sin más
+  // dejaría `undefined`, que Firestore rechaza como valor.
+  if (ultimo.actualizadoPor !== undefined) doc.actualizadoPor = ultimo.actualizadoPor;
+  ['ciiu', 'objeto', 'representante', 'actividadEspecifica'].forEach((campo) => {
+    const valor = destino[campo] || origen[campo];
+    if (valor) doc[campo] = valor;
+  });
+  if (base.creadoPorNombre) doc.creadoPorNombre = base.creadoPorNombre;
+  if (ultimo.actualizadoPorNombre) doc.actualizadoPorNombre = ultimo.actualizadoPorNombre;
+  return doc;
+}
+
+/**
+ * Fusiona dos documentos de `comparablesHistoricas` para la misma `nameKey`,
+ * duplicados por el mismo motivo que `fusionarClientesDuplicados`. A diferencia de
+ * `fusionarComparableHistorica` —que añade UNA aparición nueva a un catálogo ya
+ * existente, el caso del guardado en vivo—, aquí hay que unir dos catálogos
+ * completos: las listas `anios`/`apariciones` se combinan por valor, sin perder
+ * ninguna de las dos, y se recortan con los mismos topes.
+ */
+export function fusionarComparablesDuplicadas(destino, origen) {
+  if (!destino) return origen;
+  if (!origen) return destino;
+  const base = destino.creadoEnMs <= origen.creadoEnMs ? destino : origen;
+  const ultimo = destino.actualizadoEnMs >= origen.actualizadoEnMs ? destino : origen;
+
+  const anios = [...new Set([...(destino.anios || []), ...(origen.anios || [])])];
+  anios.sort((a, b) => b - a);
+
+  const apariciones = [...(destino.apariciones || [])];
+  (origen.apariciones || []).forEach((aparicion) => {
+    const yaEsta = apariciones.some((a) =>
+      a && aparicion && a.estudioId === aparicion.estudioId && a.anio === aparicion.anio && a.archivo === aparicion.archivo);
+    if (!yaEsta) apariciones.push(aparicion);
+  });
+
+  const doc = {
+    nombre: destino.nombre || origen.nombre,
+    nameKey: destino.nameKey || origen.nameKey,
+    apariciones: apariciones.slice(-TOPE_APARICIONES),
+    creadoPor: base.creadoPor,
+    creadoEnMs: base.creadoEnMs,
+    actualizadoEnMs: ultimo.actualizadoEnMs,
+  };
+  if (ultimo.actualizadoPor !== undefined) doc.actualizadoPor = ultimo.actualizadoPor;
+  if (anios.length) doc.anios = anios.slice(0, TOPE_ANIOS);
+  ['pais', 'actividad', 'pli'].forEach((campo) => {
+    const valor = destino[campo] || origen[campo];
+    if (valor) doc[campo] = valor;
+  });
+  const margen = destino.margen !== null && destino.margen !== undefined ? destino.margen : origen.margen;
+  if (margen !== null && margen !== undefined) doc.margen = margen;
+  if (base.creadoPorNombre) doc.creadoPorNombre = base.creadoPorNombre;
+  if (ultimo.actualizadoPorNombre) doc.actualizadoPorNombre = ultimo.actualizadoPorNombre;
+  return doc;
+}
+
+/**
+ * Fusiona dos documentos de `eeffComparables` para la misma empresa+año, duplicados
+ * por el mismo motivo que `fusionarClientesDuplicados`. Las cifras siguen el mismo
+ * criterio: una que el destino no tiene se completa con la del origen; los
+ * `hallazgos` se unen sin repetir. Solo toca los campos que `eeffValido`
+ * (firestore.rules) acepta.
+ */
+export function fusionarEeffDuplicados(destino, origen) {
+  if (!destino) return origen;
+  if (!origen) return destino;
+  const base = destino.creadoEnMs <= origen.creadoEnMs ? destino : origen;
+  const ultimo = destino.actualizadoEnMs >= origen.actualizadoEnMs ? destino : origen;
+  const doc = {
+    nameKey: destino.nameKey || origen.nameKey,
+    nombre: destino.nombre || origen.nombre,
+    anio: destino.anio || origen.anio,
+    creadoPor: base.creadoPor,
+    creadoEnMs: base.creadoEnMs,
+    actualizadoEnMs: ultimo.actualizadoEnMs,
+  };
+  if (ultimo.actualizadoPor !== undefined) doc.actualizadoPor = ultimo.actualizadoPor;
+  ['ingresos', 'costos', 'utilidadOperacional', 'cartera', 'inventarios', 'proveedores'].forEach((campo) => {
+    const valor = destino[campo] !== undefined && destino[campo] !== null ? destino[campo] : origen[campo];
+    if (valor !== undefined && valor !== null) doc[campo] = valor;
+  });
+  if (destino.fuente || origen.fuente) doc.fuente = destino.fuente || origen.fuente;
+  const hallazgos = [...new Set([...(destino.hallazgos || []), ...(origen.hallazgos || [])])];
+  if (hallazgos.length) doc.hallazgos = hallazgos.slice(0, 50);
+  if (base.creadoPorNombre) doc.creadoPorNombre = base.creadoPorNombre;
+  if (ultimo.actualizadoPorNombre) doc.actualizadoPorNombre = ultimo.actualizadoPorNombre;
+  return doc;
 }
 
 /**

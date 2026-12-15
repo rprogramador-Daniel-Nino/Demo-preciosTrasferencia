@@ -363,3 +363,28 @@ test('armarEntradaAnio exige narrativa y arma la forma final, con el tituloSecto
   assert.strictEqual(entrada.datosClaveTabla.length, 1);
   assert.strictEqual(entrada.narrativa.comportamiento, '<p>A</p>');
 });
+
+test('armarEntradaAnio marca intentoRegeneracionAutomatica cuando la narrativa no trae introduccion', () => {
+  /* Sin esta marca persistida, el frontend (debeRegenerarSector, en
+     frontend/src/services/analisisMercado.js) solo podía recordar "ya lo intenté"
+     con un Set en memoria que una recarga completa del navegador borraba — el bug
+     reportado de gasto de tokens en cada recarga. La marca viaja con la propia
+     corrida en Firestore, así que sobrevive a cualquier recarga. */
+  const base = {
+    datosVerificados: { datosClaveTabla: [] },
+    narrativa: {
+      tituloSector: 'x', comportamiento: '<p>A</p>', comercioExterior: '<p>B</p>',
+      proyeccion: '<p>C</p>', conclusiones: '<p>D</p>', fuentesCitadas: [],
+    },
+    ahora: new Date('2026-08-04T00:00:00Z'),
+  };
+
+  const sinIntroduccion = armarEntradaAnio(base);
+  assert.strictEqual(sinIntroduccion.intentoRegeneracionAutomatica, true);
+
+  const conIntroduccion = armarEntradaAnio({
+    ...base,
+    narrativa: { ...base.narrativa, introduccion: '<p>El sector mostró dinamismo.</p>' },
+  });
+  assert.strictEqual(conIntroduccion.intentoRegeneracionAutomatica, undefined);
+});

@@ -1,16 +1,20 @@
 import React, { useState } from 'react';
-import { Search, Plus, FileText, Calendar, Sparkles, AlertTriangle } from 'lucide-react';
+import { Search, Plus, FileText, Calendar, Sparkles } from 'lucide-react';
 import { fmt } from '../utils/calculations';
-import { ROL_EDITOR } from '../services/firestoreModelo';
 import BandejaEstudios from './BandejaEstudios';
 
 /* El índice de estudios llega por props desde App: ahora vive en Firestore y lo
    comparte el equipo, así que el tablero ya no lo arma leyendo localStorage. La
-   recarga después de crear, borrar o duplicar también la hace App, que es quien
-   conoce el resultado de la escritura remota. */
-export default function Dashboard({ indice = [], compartidos = [], abrirCompartido, selectStudy, newStudy, deleteStudy, duplicateStudy }) {
+   recarga después de duplicar también la hace App, que es quien conoce el resultado
+   de la escritura remota.
+
+   Sin "Compartidos conmigo" ni modal de borrado (2026-12-14, "estudios
+   compartidos"): el acceso ya no es por invitación —todo miembro del equipo entra a
+   todos los estudios igual, así que no hay una lista aparte de "lo que me
+   compartieron"— y borrar quedó cerrado para todos en `firestore.rules`
+   (`allow delete: if false`), así que ya no hay botón que ofrecer. */
+export default function Dashboard({ indice = [], selectStudy, newStudy, duplicateStudy }) {
   const [search, setSearch] = useState('');
-  const [pendingDelete, setPendingDelete] = useState(null);
 
   const studies = [...indice].sort((a, b) => (b.updated || 0) - (a.updated || 0));
 
@@ -100,7 +104,6 @@ export default function Dashboard({ indice = [], compartidos = [], abrirComparti
         abiertoPorDefecto={true}
         selectStudy={selectStudy}
         duplicateStudy={duplicateStudy}
-        onEliminar={setPendingDelete}
       />
 
       <BandejaEstudios
@@ -109,111 +112,14 @@ export default function Dashboard({ indice = [], compartidos = [], abrirComparti
         abiertoPorDefecto={false}
         selectStudy={selectStudy}
         duplicateStudy={duplicateStudy}
-        onEliminar={setPendingDelete}
       />
       <BandejaEstudios
-
         titulo="Segmentación"
         estudios={segmentacionStudies}
         abiertoPorDefecto={false}
         selectStudy={selectStudy}
         duplicateStudy={duplicateStudy}
-        onEliminar={setPendingDelete}
       />
-
-      {/* Estudios que otras personas compartieron. Van en su propia tabla y no
-          mezclados con los propios: no son suyos, no se pueden borrar, y algunos solo
-          se pueden consultar. La columna «Acceso» lo dice antes de abrirlos, para no
-          descubrir a mitad de trabajo que ahí no se podía escribir. */}
-      {compartidos.length > 0 && (
-        <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-sm overflow-hidden">
-          <div className="px-4 py-3 border-b border-zinc-100 dark:border-zinc-800">
-            <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">Compartidos conmigo</h3>
-            <p className="text-[11px] text-zinc-500">
-              Estudios de otros consultores a los que le dieron acceso. Cada uno se abre con el
-              nivel que su dueño concedió.
-            </p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-zinc-50 dark:bg-[#0f0f13] text-zinc-500 dark:text-zinc-400 text-xs font-semibold uppercase tracking-wider">
-                  <th className="py-3 px-4">Empresa (Contribuyente)</th>
-                  <th className="py-3 px-4">NIT</th>
-                  <th className="py-3 px-4">Año Fiscal</th>
-                  <th className="py-3 px-4">Compartido por</th>
-                  <th className="py-3 px-4">Acceso</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800 text-sm">
-                {compartidos.map((c) => (
-                  <tr
-                    key={c.duenoUid + '/' + c.id}
-                    onClick={() => abrirCompartido(c)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); abrirCompartido(c); }
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0FA3A1]/50"
-                  >
-                    <td className="py-3 px-4 font-medium text-zinc-900 dark:text-zinc-100">
-                      {c.ent}
-                      <span className="block font-mono text-[10px] text-zinc-400 dark:text-zinc-500 select-all">{c.id}</span>
-                    </td>
-                    <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400 font-mono text-xs">{c.nit}</td>
-                    <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400">{c.anio}</td>
-                    <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400 text-xs">{c.duenoNombre || '—'}</td>
-                    <td className="py-3 px-4">
-                      <span className={'text-[10.5px] px-1.5 py-0.5 rounded border ' + (c.rol === ROL_EDITOR
-                        ? 'border-[#0FA3A1]/50 text-[#0FA3A1]'
-                        : 'border-zinc-300 dark:border-zinc-700 text-zinc-500')}>
-                        {c.rol === ROL_EDITOR ? 'puede editar' : 'solo consulta'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Confirm Delete Modal */}
-      {pendingDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="bg-white dark:bg-[#0c0c0f] border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-lg max-w-sm w-full p-6">
-            <div className="flex items-start gap-3">
-              <div className="p-2 bg-red-50 dark:bg-red-950/20 text-red-600 rounded-lg shrink-0">
-                <AlertTriangle className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-zinc-900 dark:text-zinc-100">Eliminar estudio</h3>
-                <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-                  ¿Eliminar permanentemente el estudio de <strong>{pendingDelete.ent}</strong>? Esta acción no se puede deshacer.
-                </p>
-              </div>
-            </div>
-            <div className="mt-5 flex justify-end gap-3">
-              <button
-                onClick={() => setPendingDelete(null)}
-                className="px-4 py-2 text-sm font-semibold rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={() => {
-                  deleteStudy(pendingDelete.id);
-                  setPendingDelete(null);
-                }}
-                className="px-4 py-2 text-sm font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#0c0c0f]"
-              >
-                Eliminar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

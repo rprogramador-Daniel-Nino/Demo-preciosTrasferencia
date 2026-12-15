@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy } from 'lucide-react';
 import { fmt } from '../utils/calculations';
 
 const TIPO_ESTUDIO_INFO = {
@@ -27,7 +27,7 @@ function Badge({ info }) {
    con el mismo header+contador+chevron, así que se factoriza en vez de triplicar el
    JSX de la tabla dentro de Dashboard.jsx. */
 export default function BandejaEstudios({
-  titulo, estudios, abiertoPorDefecto = true, selectStudy, duplicateStudy, onEliminar,
+  titulo, estudios, abiertoPorDefecto = true, selectStudy, duplicateStudy,
 }) {
   const [abierto, setAbierto] = useState(abiertoPorDefecto);
 
@@ -107,6 +107,10 @@ export default function BandejaEstudios({
                       <td className="py-3 px-4 text-right font-mono text-xs text-zinc-700 dark:text-zinc-300">
                         {study.monto ? fmt(study.monto) : '0'}
                       </td>
+                      {/* Sin botón de eliminar: compartido entre todo el equipo, borrar queda
+                          cerrado para todos (`allow delete: if false` en firestore.rules) hasta
+                          que exista una papelera lógica con rol de administrador. Ofrecer un
+                          botón que las reglas van a rechazar siempre solo confundiría. */}
                       <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-center gap-2">
                           <button
@@ -115,13 +119,6 @@ export default function BandejaEstudios({
                             className="p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-lg text-zinc-500 hover:text-zinc-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
                           >
                             <Copy className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => onEliminar(study)}
-                            title="Eliminar"
-                            className="p-1.5 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-lg text-zinc-500 hover:text-red-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50"
-                          >
-                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </td>

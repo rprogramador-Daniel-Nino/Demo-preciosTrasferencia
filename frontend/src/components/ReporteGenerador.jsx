@@ -6,7 +6,7 @@ import { Upload, FileDown, Edit3, Loader2, Sparkles, Check, FileText, AlertTrian
 import mammoth from 'mammoth';
 import { diagnosticarCobertura, sincronizarMatrizConMuestra } from '../services/tablasInforme';
 import {
-  normalizarActividad, claveActividad, corridaSectorIncompleta,
+  normalizarActividad, claveActividad, corridaSectorIncompleta, debeRegenerarSector,
 } from '../services/analisisMercado';
 import {
   extraerReferencia, estiloBaseDe, versionDe, loQueFaltaPorVersion, VERSION_EXTRACTOR,
@@ -37,7 +37,7 @@ import {
 } from '../services/plantillaGuardas.js';
 import { evaluarRadicacion } from '../services/semaforoRadicacion.js';
 import {
-  cssDeHojas, cssDeExportacion, cssDeWord, conSaltosDePagina, conTamanoDeImagen,
+  cssDeHojas,
   altoMaximoDeEncabezado,
 } from '../services/estiloDocumento.js';
 import { aDocxBlob } from '../services/docxWriter.js';
@@ -69,11 +69,6 @@ import { parseAccionistasFromDocument } from '../services/accionistasParser.js';
    lo único que seguía apuntando a producción desde el entorno de pruebas, así que probar ahí
    gastaba la cuota de IA de producción y escribía el análisis del sector en su Firestore. */
 const URL_ANALISIS_SECTOR = `https://us-central1-${projectIdFirebase}.cloudfunctions.net/generarAnalisisSector`;
-
-/* Actividad+año cuya corrida ya se intentó rehacer en esta página. Vive fuera del
-   componente a propósito: sobrevive a que el estudio se cierre y se vuelva a abrir, que es
-   cuando el efecto se volvería a disparar y pediría otra corrida por lo mismo. */
-const SECTOR_REGENERADO = new Set();
 
 /**
  * Arma los banners de aviso para `avisosTablas` (docxRelleno.js/tablasHtmlInforme.js):
@@ -371,15 +366,13 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
            de III.C saldría con el marcador de pendiente para siempre. Se rehace sola, porque
            dejar una casilla por completar en la Sección III no es una opción.
 
-           `SECTOR_REGENERADO` acota el gasto: como mucho un intento por actividad+año en toda
-           la vida de la página. Si la corrida nueva vuelve a salir sin introducción —el campo
-           es opcional en el parseo a propósito, para no perder el resto de la redacción por
-           él— no se reintenta en bucle; queda el botón «Regenerar III.C» para insistir a
+           `debeRegenerarSector` acota el gasto a un solo intento automático por corrida, con
+           la propia corrida como memoria (`intentoRegeneracionAutomatica`, que escribe el
+           backend si el reintento sigue saliendo incompleto) — no un `Set` en memoria del
+           navegador, que se perdía en cada recarga completa y volvía a intentarlo. Si tras
+           ese intento sigue incompleta, queda el botón «Regenerar III.C» para insistir a
            mano. */
-        const incompleta = yaTieneEsteAnio && corridaSectorIncompleta(yaTieneEsteAnio);
-        const claveIntento = clave + ':' + year;
-        const rehacer = incompleta && !SECTOR_REGENERADO.has(claveIntento);
-        if (rehacer) SECTOR_REGENERADO.add(claveIntento);
+        const rehacer = debeRegenerarSector(yaTieneEsteAnio);
 
         if (!yaTieneEsteAnio || rehacer) {
           if (vivo) setSectorEnCurso(true);
@@ -1362,31 +1355,6 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
     if (resumen) alert('Se aplicaron ' + aplicadas + ' marcas.\n' + resumen);
   };
 
-  /* Resuelve las marcas que dejó el extractor contra el catálogo de recursos.
-     El HTML guardado sólo trae `<img data-recurso="...">` sin el base64 dentro,
-     así que esto hace falta tanto para ver el informe como para descargarlo.
-
-     El reemplazo es global: una misma imagen —el logo del encabezado— aparece
-     marcada en casi cien páginas y con un reemplazo simple sólo la primera
-     habría salido. Y conserva el atributo `data-recurso` para que aplicarlo dos
-     veces sobre el mismo HTML no rompa nada. */
-  /* Se conservan los demás atributos de la marca en vez de reescribirla entera: desde
-     la versión 7 lleva su tamaño en centímetros —el que le da el PDF— y reemplazar la
-     etiqueta completa lo tiraba, así que la imagen volvía a su tamaño natural en
-     píxeles y desbordaba la hoja. El `src` previo se quita antes de poner el nuevo para
-     que aplicarlo dos veces sobre el mismo HTML no acumule dos. */
-  const conImagenes = (htmlBase, recursos = recursosCargados) =>
-    recursos.reduce(
-      (acc, r) =>
-        acc.replace(
-          new RegExp('<img data-recurso="' + r.id + '"([^>]*)>', 'g'),
-          (_, resto) => '<img data-recurso="' + r.id + '"' +
-            resto.replace(/\s*\/?$/, '').replace(/\s+src="[^"]*"/g, '') +
-            ' src="' + r.dataUrl + '" />'
-        ),
-      htmlBase
-    );
-
   /* El logo que el extractor apartó como encabezado de página. Lo necesitan las dos
      salidas: Word para declararlo como encabezado, y la pantalla para repetirlo arriba
      de cada hoja igual que hará Word. */
@@ -1452,11 +1420,6 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
   /* Actualización de lo que no vive en el estudio: ver `actualizarInformacion`. */
   const [actualizando, setActualizando] = useState(false);
   const actualizandoRef = useRef(false);
-  /* «Crear sin plantilla»: mismo cerrojo síncrono que `generandoDocxRef`, aunque esta
-     ruta no toca `console.warn` ni tiene con qué solaparse hoy — se deja por si mañana
-     gana avisos propios y para no divergir del patrón del botón vecino. */
-  const [generandoSinPlantilla, setGenerandoSinPlantilla] = useState(false);
-  const generandoSinPlantillaRef = useRef(false);
 
   /* Rehace el informe con lo que hay AHORA, sin volver a montar la pantalla ni rehacer el
      estudio.
@@ -1621,6 +1584,17 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
         return;
       }
 
+      /* Sin plantilla marcada (ni .docx ni PDF) `htmlContent` queda vacío — antes este
+         bloque lo pasaba igual a `aDocxBlob`, y el botón producía un .docx prácticamente
+         en blanco en vez de avisar que faltaba una plantilla. Se arma el mismo borrador
+         que daba el botón aparte «Crear sin plantilla» (retirado: su lógica vive aquí
+         ahora, dentro del único botón de descarga), con los datos ya ingresados al
+         estudio y sin la redacción legal que aporta una plantilla real. */
+      const sinPlantilla = !htmlContent || !htmlContent.trim();
+      const htmlParaDocx = sinPlantilla
+        ? construirHtmlSinPlantilla(study, analisisMercado, analisisSector)
+        : htmlContent;
+
       /* El writer avisa por `console.warn` cuando el anexo trae más páginas que huecos
          hay en el informe —páginas de estados financieros firmados que no entran—. Nadie
          mira la consola del navegador, así que se intercepta mientras corre esta llamada
@@ -1655,20 +1629,34 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
       let blob;
       try {
         blob = await aDocxBlob({
-          html: htmlContent,
-          recursos: recursosCargados,
+          html: htmlParaDocx,
+          recursos: sinPlantilla ? [] : recursosCargados,
           anexo: study.eeffImages || [],
-          anexosEscaneados,
+          anexosEscaneados: sinPlantilla ? {} : anexosEscaneados,
         });
       } finally {
         console.warn = warnOriginal;
       }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = 'Informe_Local_PT_' + (study.ent || 'Empresa') + '_' +
-        (study.anio || '') + '.docx';
+      a.download = 'Informe_Local_PT_' + (sinPlantilla ? 'SIN_PLANTILLA_' : '') +
+        (study.ent || 'Empresa') + '_' + (study.anio || '') + '.docx';
       a.click();
       URL.revokeObjectURL(a.href);
+
+      if (sinPlantilla) {
+        setAvisos((previos) => [
+          ...previos.filter((x) => x.origen !== 'docx'),
+          {
+            nivel: 'aviso', origen: 'docx',
+            texto: 'Este documento se generó SIN PLANTILLA: no hay ninguna plantilla Word ' +
+              'marcada para este estudio, así que se armó un borrador solo con los datos ya ' +
+              'ingresados, sin la redacción legal ni el formato del Informe Local. Súbela con ' +
+              '«Subir Otra Plantilla Word» si quieres partir del informe del contribuyente.',
+          },
+        ]);
+        return;
+      }
 
       /* Cuántas hojas produce Word sólo se sabe abriéndolo, así que no se afirma un número:
          se dice cuántas declara el documento. Prometer una cuenta que no se ha medido es
@@ -1717,139 +1705,14 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
       ]);
     } catch (err) {
       console.error('No se pudo generar el .docx:', err);
-      alert('No se pudo generar el .docx: ' + err.message +
-        '\n\nEl botón de .doc sigue disponible.');
+      alert('No se pudo generar el .docx: ' + err.message);
     } finally {
       generandoDocxRef.current = false;
       setGenerandoDocx(false);
     }
   };
 
-  /* Borrador de trabajo sin ninguna plantilla ni informe de referencia: arma el HTML
-     directo desde los datos del estudio (`informeSinPlantilla.js`) y lo pasa por el
-     mismo conversor HTML→OOXML que ya usa `descargarDocx` (`aDocxBlob`). No valida
-     `plantillaActiva` a propósito — es justo la ruta para cuando no hay ninguna. El
-     nombre de archivo lleva «SIN_PLANTILLA» para que nadie lo confunda con el
-     Informe Local real y lo radique sin completarlo. */
-  const crearSinPlantilla = async () => {
-    if (generandoSinPlantillaRef.current) return;
-    generandoSinPlantillaRef.current = true;
-    setGenerandoSinPlantilla(true);
-    try {
-      const html = construirHtmlSinPlantilla(study, analisisMercado, analisisSector);
-      const blob = await aDocxBlob({ html, recursos: [], anexo: study.eeffImages || [] });
-      const enlace = document.createElement('a');
-      enlace.href = URL.createObjectURL(blob);
-      enlace.download = 'Informe_Local_PT_SIN_PLANTILLA_' + (study.ent || 'Empresa') + '_' +
-        (study.anio || '') + '.docx';
-      enlace.click();
-      URL.revokeObjectURL(enlace.href);
-    } catch (err) {
-      console.error('No se pudo generar el borrador sin plantilla:', err);
-      setAvisos((previos) => [
-        ...previos.filter((a) => a.origen !== 'sinPlantilla'),
-        {
-          nivel: 'aviso', origen: 'sinPlantilla',
-          texto: 'No se pudo generar el borrador sin plantilla: ' +
-            (err && err.message ? err.message : 'error desconocido'),
-        },
-      ]);
-    } finally {
-      generandoSinPlantillaRef.current = false;
-      setGenerandoSinPlantilla(false);
-    }
-  };
-
-  const handleDownload = () => {
-    // Estilos compatibles con Word (.doc)
-    /* La tipografía sale del informe de referencia, no de un gusto propio: el
-       extractor la anotó en el HTML al leer las fuentes del PDF. Con Georgia
-       —lo que había aquí— el Word generado no se parecía al original ni de lejos,
-       porque el informe está en Arial 12. Sin la marca (un .docx vía mammoth, o
-       una plantilla anterior a este cambio) se cae a Arial, que es lo más común en
-       estos documentos y desde luego más cerca que una serif de pantalla. */
-    /* Los encabezados van en escala sobre el cuerpo y no en píxeles fijos, para que
-       acompañen a la tipografía del documento en vez de imponer otra. Se conserva
-       la línea de color de la casa, que es identidad y no formato heredado.
-
-       Las reglas son literalmente las mismas que pinta la previsualización: salen del
-       mismo módulo. Estaban duplicadas a mano, y cualquier ajuste en una cara dejaba
-       la otra mintiendo. */
-    const exportStyle = cssDeExportacion(estiloBaseDe(htmlContent));
-
-    /* El logo del informe se saca del cuerpo y se declara como encabezado de
-       p\u00e1gina. Word lo entiende desde HTML \u2014un div con `mso-element:header` al que
-       apunta `@page` por su id\u2014, as\u00ed que se repite solo en todas las p\u00e1ginas sin
-       necesidad de generar OOXML. Antes sal\u00eda como primera imagen del documento y
-       no como encabezado, que es lo que se ve\u00eda distinto del original. */
-    const conEncabezado = encabezadoDelDocumento();
-    const encabezado = conEncabezado ? conEncabezado.contenido : '';
-    const cuerpoSinEncabezado = conEncabezado
-      ? htmlContent.replace(conEncabezado.bloque, '')
-      : htmlContent;
-
-    /* Carta con los m\u00e1rgenes del informe. El pie lleva el campo PAGE de Word y no
-       el n\u00famero que tra\u00eda el PDF: al repaginar, un n\u00famero literal mentir\u00eda. */
-    /* La página va **nombrada** y hay un div que la usa con `page:Section1`. Es lo
-       que Word exige: con un `@page` sin nombre ignora `mso-header` y el logo se
-       queda como primera imagen del cuerpo en vez de repetirse arriba de cada
-       página. Es la estructura que Word emite cuando uno guarda como página web. */
-    const wordCSS = cssDeWord({
-      conEncabezado: !!encabezado,
-      lado: conEncabezado ? conEncabezado.lado : 'centro',
-      enLaPortada: conEncabezado ? conEncabezado.enLaPortada : true,
-    });
-
-    /* Ya no hace falta limpiar el resaltado de pantalla: va por clase y lo pinta sólo el
-       CSS del previo. Aquí se quitaban tres propiedades a mano de las seis que traía el
-       `style=` inline, así que `font-weight:600`, `padding:0 4px` y `border-radius:3px`
-       llegaban al documento: cada dato sustituido salía más negrita y con cuatro píxeles
-       de aire a cada lado, cientos de veces en las 112 páginas. Quitar propiedades
-       nombradas a mano era el problema, no la solución. */
-    /* Dos cosas que sí hay que hacerle al cuerpo antes de exportarlo.
-
-       Una: el div de metadatos del extractor (`data-extractor`, `data-estilo-base`) no tiene
-       nada que hacer en el documento. Además era el primer `div` del cuerpo, y por eso
-       `div.pagina:first-of-type` no emparejaba con ninguna página.
-
-       Dos: los saltos de página se meten como elementos propios entre página y página, en vez
-       de dejarlos en una regla sobre `div.pagina`. El motivo, medido, está en
-       `conSaltosDePagina`. */
-    const cleanHtml = conSaltosDePagina(
-      cuerpoSinEncabezado.replace(/<div data-extractor="\d+"[^>]*><\/div>/, '')
-    );
-
-    /* Encabezado y pie van dentro de la secci\u00f3n y fuera del flujo: Word los recoge
-       por su id y los repite en cada p\u00e1gina. El pie lleva el campo PAGE, no el
-       n\u00famero que tra\u00eda el PDF: al repaginar, un n\u00famero literal mentir\u00eda. */
-    const bloquesMso =
-      (encabezado
-        ? '<div style="mso-element:header" id="h1"><p class=enc>' +
-        conTamanoDeImagen(conImagenes(encabezado)) + '</p></div>'
-        : '') +
-      '<div style="mso-element:footer" id="f1"><p class=pie>' +
-      '<span style="mso-field-code:PAGE"></span></p></div>';
-
-    /* Todo el cuerpo dentro de la secci\u00f3n nombrada: es lo que hace que `@page
-       Section1` \u2014y con ella el encabezado\u2014 se aplique de verdad. */
-    const cuerpoDocumento =
-      /* `conTamanoDeImagen` va DESPUÉS de `conImagenes`, no antes: los atributos se calculan
-         sobre la etiqueta ya resuelta, y así una imagen sin recurso en el catálogo tampoco
-         recibe tamaño. */
-      '<div class=Section1>' + conTamanoDeImagen(conImagenes(cleanHtml)) +
-      bloquesMso + '</div>';
-
-    const content = `\ufeff<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><title>Informe Local Precios de Transferencia</title><style>${exportStyle}${wordCSS}</style></head><body>${cuerpoDocumento}</body></html>`;
-
-    const blob = new Blob([content], { type: 'application/msword' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `Informe_Local_PT_${study.ent || 'Empresa'}_${study.anio || ''}.doc`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-
-  /* Confirmación de que el análisis de sector (III.C) de ESTA actividad+año ya
+    /* Confirmación de que el análisis de sector (III.C) de ESTA actividad+año ya
      quedó generado (no solo que la lectura a Firestore respondió, sino que trae
      la corrida de ese año puntual). Se calcula aparte del semáforo de abajo
      (`veredictoRadicacion`, que solo lista problemas) porque generar toma 60-100+ s
@@ -1956,36 +1819,36 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
           )}
         </div>
         <div className="flex gap-3">
-          {/* Siempre disponible, tenga o no ya criterios el estudio: recarga ÚNICAMENTE
-              esa hoja, sin pasar por la importación completa de comparables (que
-              reiniciaría la curación con IA ya hecha del paso 3). Antes se ocultaba en
-              cuanto `study.criteriosScreening` tenía algo, así que si esos criterios
-              habían quedado mal leídos en la importación inicial no había forma de
-              corregirlos desde esta pantalla. */}
-          <div className="relative focus-within:ring-2 focus-within:ring-[#0FA3A1]/50 rounded-lg">
-            <button
-              tabIndex={-1}
-              className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-2 text-xs font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer"
-              title="Suba de nuevo el export de Capital IQ para completar o corregir solo los criterios de búsqueda (Tabla de Códigos SIC), sin tocar las comparables ya seleccionadas"
-            >
-              {cargandoCriteriosScreening ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-              {(study.criteriosScreening && study.criteriosScreening.length)
-                ? 'Recargar Criterios de Búsqueda (Capital IQ)'
-                : 'Cargar Criterios de Búsqueda (Capital IQ)'}
-            </button>
-            <input
-              type="file"
-              accept=".xlsx,.xls"
-              disabled={cargandoCriteriosScreening}
-              onChange={(e) => {
-                if (e.target.files[0]) {
-                  handleCargarCriteriosScreening(e.target.files[0]);
-                }
-                e.target.value = null;
-              }}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer focus:outline-none"
-            />
-          </div>
+          {/* Solo tiene sentido en un estudio estándar (tipoEstudio por defecto): los
+              criterios de búsqueda de Capital IQ son de ESE flujo. Además, solo se
+              muestra mientras la tabla de criterios no se haya cargado todavía — una
+              vez que el estudio ya la trae, recargarla reiniciaría la curación con IA
+              ya hecha del paso 3, y no hay botón para eso en esta pantalla. */}
+          {(study.tipoEstudio || 'estandar') === 'estandar'
+            && !(study.criteriosScreening && study.criteriosScreening.length) && (
+            <div className="relative focus-within:ring-2 focus-within:ring-[#0FA3A1]/50 rounded-lg">
+              <button
+                tabIndex={-1}
+                className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-2 text-xs font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer"
+                title="Suba el export de Capital IQ para cargar los criterios de búsqueda (Tabla de Códigos SIC)"
+              >
+                {cargandoCriteriosScreening ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                Cargar Criterios de Búsqueda (Capital IQ)
+              </button>
+              <input
+                type="file"
+                accept=".xlsx,.xls"
+                disabled={cargandoCriteriosScreening}
+                onChange={(e) => {
+                  if (e.target.files[0]) {
+                    handleCargarCriteriosScreening(e.target.files[0]);
+                  }
+                  e.target.value = null;
+                }}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer focus:outline-none"
+              />
+            </div>
+          )}
 
           <div className="relative focus-within:ring-2 focus-within:ring-[#0FA3A1]/50 rounded-lg">
             <button tabIndex={-1} className="flex items-center gap-2 bg-[#ffffff] dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg px-4 py-2 text-xs font-semibold hover:bg-[#f8fafc] dark:hover:bg-zinc-800 transition-colors shadow-sm cursor-pointer">
@@ -2041,26 +1904,6 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
           >
             {generandoDocx ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
             {generandoDocx ? 'Generando…' : 'Descargar Word (.docx)'}
-          </button>
-          {/* Siempre visible y habilitado, tenga o no plantilla el estudio: es justo la
-              ruta para cuando no hay ninguna. Arma un borrador con los datos ya
-              ingresados —sin la redacción legal ni la forma que aporta la plantilla—
-              que el consultor termina de completar a mano. */}
-          <button
-            onClick={crearSinPlantilla}
-            disabled={generandoSinPlantilla}
-            title="Genera un borrador de trabajo solo con los datos ya ingresados al estudio, sin partir de ninguna plantilla ni informe de referencia. No trae la redacción legal del Informe Local: complétalo antes de radicar."
-            className="flex items-center gap-2 bg-white dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-[#f8fafc] dark:hover:bg-zinc-800 rounded-lg px-4 py-2 text-xs font-semibold transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
-          >
-            {generandoSinPlantilla ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
-            {generandoSinPlantilla ? 'Generando…' : 'Crear sin plantilla'}
-          </button>
-          <button
-            onClick={handleDownload}
-            className="flex items-center gap-2 bg-white dark:bg-[#262626] text-[#334155] dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:bg-[#f8fafc] dark:hover:bg-zinc-800 rounded-lg px-4 py-2 text-xs font-semibold transition-colors shadow-sm cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
-          >
-            <FileDown className="w-3.5 h-3.5" />
-            Descargar .doc (anterior)
           </button>
         </div>
       </div>
@@ -2179,6 +2022,32 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
           >
             {sectorEnCurso && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             {sectorEnCurso ? 'Regenerando…' : 'Regenerar III.C'}
+          </button>
+        </div>
+      )}
+      {/* El intento automático (o uno manual previo) falló del todo: no hay corrida ni
+          vieja ni nueva que mostrar. A diferencia de sectorIncompleto (hay algo, le falta
+          la entrada), aquí no hay nada — se ofrece el mismo botón manual y se dice
+          explícitamente dónde está el detalle técnico del error, porque el mensaje crudo
+          de axios no siempre basta para saber qué reportar. */}
+      {!sectorEnCurso && motivoFalloSector && (
+        <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300 rounded-xl px-5 py-3 text-xs leading-relaxed flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+          <span>
+            No se pudo generar el análisis del sector (III.C) para esta actividad y año{' '}
+            {anioEstudio}: <strong>{motivoFalloSector}</strong>. Abre la consola del
+            navegador (F12 → pestaña «Console») para ver el detalle técnico completo si vas
+            a reportar el error; el párrafo de entrada quedó con el marcador de pendiente
+            mientras tanto.
+          </span>
+          <button
+            type="button"
+            onClick={regenerarSector}
+            disabled={sectorEnCurso}
+            className="shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40 font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50"
+            title="Vuelve a intentar generar el análisis del sector para esta actividad y año (tarda dos o tres minutos)"
+          >
+            {sectorEnCurso && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            {sectorEnCurso ? 'Regenerando…' : 'Reintentar III.C'}
           </button>
         </div>
       )}

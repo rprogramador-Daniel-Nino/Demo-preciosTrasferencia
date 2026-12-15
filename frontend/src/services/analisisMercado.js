@@ -825,6 +825,24 @@ export function corridaSectorIncompleta(entrada) {
   return !(entrada.narrativa && entrada.narrativa.introduccion);
 }
 
+/**
+ * ¿Hay que disparar un reintento automático de IA para esta corrida?
+ *
+ * Reemplaza al `Set` en memoria (`SECTOR_REGENERADO`) que usaba `ReporteGenerador`
+ * para no reintentar más de una vez por sesión: ese `Set` se reinicia con cada
+ * recarga completa del navegador, así que las corridas que quedaron incompletas
+ * antes del 2026-08-13 volvían a disparar una llamada de IA en cada recarga, no
+ * solo una vez por sesión. Aquí la memoria es el propio documento de Firestore
+ * (`entrada.intentoRegeneracionAutomatica`, que escribe el backend cuando
+ * reintenta y la corrida sigue sin `narrativa.introduccion`): sobrevive a
+ * cualquier recarga porque viaja con la corrida, no con la pestaña del navegador.
+ *
+ * @param {object|null} entrada  una entrada de `porAnio`, no el documento completo.
+ */
+export function debeRegenerarSector(entrada) {
+  return corridaSectorIncompleta(entrada) && !(entrada && entrada.intentoRegeneracionAutomatica);
+}
+
 export function generarApartadoSectorial(study, year, wrap, analisisSector) {
   const marca = typeof wrap === 'function' ? wrap : (v) => v;
   const entrada = entradaSector(analisisSector, year);

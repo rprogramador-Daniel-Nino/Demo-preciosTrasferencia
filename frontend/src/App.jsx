@@ -13,11 +13,10 @@ import CatalogoHistorico from './components/CatalogoHistorico';
 import ChatFlotante from './components/chat/ChatFlotante';
 import { guardarJSON } from './services/persistenciaLocal';
 import { observarSesion, cerrarSesion } from './services/sesion';
-import CompartirEstudio from './components/CompartirEstudio';
 import {
-  usuarioDeSesion, guardarEstudio, leerEstudio, listarEstudios, borrarEstudio,
+  usuarioDeSesion, guardarEstudio, leerEstudio, listarEstudios,
   guardarCliente, migrarDesdeLocalStorage, migrarDesdeRaiz,
-  listarEstudiosCompartidosConmigo, leerEstudioCompartido, guardarEstudioCompartido,
+  leerEstudioCompartido, guardarEstudioCompartido,
   leerFilaIndice,
 } from './services/firestoreRepo';
 import { separarEstudio, SELLO_ESTUDIO, sonDelEstudio, ROL_EDITOR } from './services/firestoreModelo';
@@ -27,7 +26,6 @@ import {
 } from './services/flujoEstudio';
 import {
   guardarAnexoEeff, leerAnexoEeff, guardarAnexoBImagenes, guardarAnexosDelEstudio,
-  borrarRecursosDelEstudio,
 } from './services/plantillaStore';
 /* Lee las imágenes del ANEXO B y, de paso, recorta las que se guardaron como hoja
    completa antes de que existiera el recorte. Ver `recorteEeff.js`. */
@@ -94,8 +92,6 @@ export default function App() {
   const [avisoSesion, setAvisoSesion] = useState('');
 
   const [indice, setIndice] = useState([]);
-  /* Estudios que otros compartieron conmigo: se abren en solo lectura. */
-  const [compartidos, setCompartidos] = useState([]);
   /* Cuando el estudio abierto es de otra persona: { duenoUid, duenoNombre }. Mientras
      esté puesto, el autoguardado no escribe —las reglas lo rechazarían— y la barra lo
      advierte. */
@@ -136,39 +132,13 @@ export default function App() {
 
   const refrescarIndice = useCallback(async () => {
     if (!usuario) return;
-
-    /* Los dos avisos se acumulan y se publican juntos. Antes cada `catch` escribía en
-       el mismo estado y el segundo pisaba al primero, así que cuando fallaban las dos
-       consultas —lo que pasa si la sesión no está lista o las reglas niegan todo— solo
-       se veía «Estudios compartidos…» y parecía un problema del compartir, cuando el
-       propio índice también había fallado. El aviso mandaba a arreglar la pieza
-       equivocada. */
-    const problemas = [];
-
     try {
       setIndice(await listarEstudios(usuario));
     } catch (err) {
       console.error('[estudios] no se pudo leer el índice', err);
-      problemas.push('No se pudo leer la lista de estudios: ' +
+      setAvisoSesion('No se pudo leer la lista de estudios: ' +
         (err && err.message ? err.message : 'error desconocido'));
     }
-    try {
-      setCompartidos(await listarEstudiosCompartidosConmigo(usuario));
-    } catch (err) {
-      console.error('[compartidos] no se pudieron leer', err);
-      /* A la vista y con el motivo: los dos fallos posibles —reglas o índice— se
-         arreglan con despliegues distintos, y en consola nadie los ve. */
-      problemas.push('Estudios compartidos: ' +
-        (err && err.message ? err.message : 'no se pudieron leer.'));
-    }
-
-    /* Si fallan las dos, decirlo: es la señal de que el problema no está en ninguna de
-       las dos consultas sino en la sesión, y ahorra buscar en el sitio equivocado. */
-    if (problemas.length > 1) {
-      problemas.push('Fallaron las dos consultas, así que lo más probable es que el ' +
-        'problema esté en la sesión y no en el compartir: vuelve a entrar.');
-    }
-    setAvisoSesion(problemas.join(' · '));
   }, [usuario]);
 
   /* ── al entrar: recuperar lo propio y leer el índice ──
@@ -712,27 +682,6 @@ export default function App() {
     actividad_especifica: cliente.actividadEspecifica || '',
   });
 
-  const deleteStudy = async (id) => {
-    try {
-      await borrarEstudio(id, usuario);
-      localStorage.removeItem(claveIaMatch(id));
-      /* Los recursos locales del estudio se van con él: las imágenes de su plantilla,
-         las páginas de su ANEXO A y su vínculo con la plantilla. Si no, quedan
-         megabytes en IndexedDB sin dueño y sin forma de llegar a ellos —un PDF de
-         referencia ronda los 5 MB en base64. La plantilla compartida no se toca. */
-      try { await borrarRecursosDelEstudio(id); } catch { /* el estudio ya se borró: no bloquea */ }
-      if (activeStudyId === id) {
-        setActiveStudyId(null);
-        setStudy({});
-        setActiveTab('dashboard');
-      }
-      await refrescarIndice();
-    } catch (err) {
-      console.error('[estudios] no se pudo borrar', err);
-      setAvisoSesion('No se pudo borrar el estudio: ' + (err && err.message ? err.message : 'error desconocido'));
-    }
-  };
-
   const duplicateStudy = async (id) => {
     try {
       const original = await leerEstudio(id, usuario);
@@ -877,12 +826,6 @@ export default function App() {
           </button>
         )}
 
-        {/* Acceso del estudio: privado por omisión, compartible uno a uno. Solo del
-            propio: en uno ajeno no hay nada que gestionar. */}
-        {activeStudyId && !estudioAjeno && (
-          <CompartirEstudio estudioId={activeStudyId} usuario={usuario} />
-        )}
-
         {/* En un estudio ajeno con edición interesa lo mismo que en el propio —si lo
             último quedó guardado—, más de quién es. Con solo lectura no hay estado de
             guardado que mostrar, porque no se guarda nada. */}
@@ -980,11 +923,8 @@ export default function App() {
       ) : (
         <Dashboard
           indice={indice}
-          compartidos={compartidos}
-          abrirCompartido={abrirCompartido}
           selectStudy={selectStudy}
           newStudy={newStudy}
-          deleteStudy={deleteStudy}
           duplicateStudy={duplicateStudy}
         />
       ))}
