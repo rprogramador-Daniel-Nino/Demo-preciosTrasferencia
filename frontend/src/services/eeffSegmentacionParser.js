@@ -98,6 +98,21 @@ function promptSegmentadoParaAnio(anio) {
 El documento puede ser comparativo y traer más de un ejercicio. Extrae ÚNICAMENTE las cifras de la columna del año ${anioLimpio}, en cada segmento y en el total de la compañía. Si el documento NO trae una columna del ${anioLimpio}, extrae el año que sí tenga y no mezcles cifras de dos ejercicios distintos.`;
 }
 
+/* Lo que se agrega al prompt en la SEGUNDA lectura (eeffSegmentacionRespaldo.js): la primera no
+   fue consistente —no vio columnas, o las que vio no suman el total que el propio documento
+   imprime—, y se le dice al modelo POR QUÉ para que relea esas filas en vez de repetir lo mismo.
+   Sin `refuerzo` (la primera lectura) no agrega nada. El prompt base queda intacto: la regla de
+   transcribir y no interpretar sigue mandando, y esto solo señala dónde mirar. */
+function promptDeRefuerzo(refuerzo) {
+  const motivo = String(refuerzo || '').trim();
+  if (!motivo) return '';
+  return `
+
+── SEGUNDA LECTURA ──
+Una primera lectura de este mismo documento no fue consistente: ${motivo}
+Vuelve a leer el estado de resultados con más cuidado, fila por fila y columna por columna. Mira la imagen, no te apoyes en la lectura anterior. Antes de responder, comprueba tú mismo que, en cada rubro, las cifras de los segmentos suman la cifra de la columna del total que imprime el documento; si no suman, relee ESA fila en ESA columna: lo más probable es un dígito mal leído o una cifra tomada de la columna vecina. Sigue valiendo la regla central: transcribe lo impreso, no ajustes ninguna cifra para que cuadre.`;
+}
+
 /* Los cuatro rubros que se piden por columna, y el campo del estudio al que va cada
    uno. `t_s`/`t_c` repiten el nombre que ya usa `CAMPO_POR_RUBRO` en eeffParser.js para
    ingresos y costo de ventas —son el mismo concepto, ahora por segmento—; los dos
@@ -140,6 +155,8 @@ function mapearRubrosDeColumna(columna) {
  * `postGeminiWithRetry` y extrae el JSON de la respuesta con `extraerJSON`, que
  * tolera que el modelo agregue prosa antes o después del objeto.
  *
+ * `refuerzo` (opcional) es el motivo por el que se pide una SEGUNDA lectura; ver `promptDeRefuerzo`.
+ *
  * `anioEstudio` no es opcional en la práctica: sin él, un documento comparativo se lee
  * por el ejercicio que el modelo elija, igual que en la lectura estándar.
  *
@@ -156,14 +173,14 @@ function mapearRubrosDeColumna(columna) {
  *   textoPdf: string, anioObjetivo: string, rawJson: object,
  * }>}
  */
-export async function parseEeffSegmentadoWithGeminiOCR(file, anioEstudio) {
+export async function parseEeffSegmentadoWithGeminiOCR(file, anioEstudio, { refuerzo } = {}) {
   const base64Data = await leerBase64(file);
   const mimeType = mimeDe(file);
   const textoPdf = await extraerTextoPdf(file);
 
   const partes = [
     { inline_data: { mime_type: mimeType, data: base64Data } },
-    { text: promptSegmentadoParaAnio(anioEstudio) },
+    { text: promptSegmentadoParaAnio(anioEstudio) + promptDeRefuerzo(refuerzo) },
   ];
   const conTexto = bloqueDeTexto(textoPdf);
   if (conTexto) partes.push({ text: conTexto });

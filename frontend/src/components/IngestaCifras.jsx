@@ -7,7 +7,7 @@ import {
 import {
   verificarEeff, camposAplicables, camposParaLimpiar, candidataParaAprender, utilidadOperacionalDe,
 } from '../services/eeffVerificacion';
-import { parseEeffSegmentadoWithGeminiOCR } from '../services/eeffSegmentacionParser';
+import { leerSegmentadoConRespaldo } from '../services/eeffSegmentacionRespaldo';
 import { verificarEeffSegmentado } from '../services/eeffSegmentacionVerificacion';
 import { parcheAlAplicarSegmento, parcheAlCargarEeffSegmentado } from '../services/flujoEstudio';
 import {
@@ -438,13 +438,30 @@ export default function IngestaCifras({ study, updateStudy }) {
     setEeffSegmentadoMsg('🤖 Leyendo el estado de resultados segmentado…');
 
     try {
-      const lectura = await parseEeffSegmentadoWithGeminiOCR(file, study.anio);
+      /* Con respaldo de Gemini: si la primera lectura no ve columnas o no cuadra contra el
+         total del documento se relee una vez, y un escaneo se transcribe por OCR para poder
+         comprobar que cada cifra está impresa. Ver eeffSegmentacionRespaldo.js. */
+      const { lectura, respaldoOcr, segundaPasada } = await leerSegmentadoConRespaldo(file, study.anio, {
+        alAvanzar: ({ lote, lotes, paginas }) => setEeffSegmentadoMsg(
+          `🤖 Transcribiendo las páginas escaneadas del documento… lote ${lote} de ${lotes} `
+          + `(página${paginas.length > 1 ? 's' : ''} ${paginas.join(', ')})`,
+        ),
+      });
       setSegmentosLeidos(lectura);
       setArchivoSegmentado(file);
 
       const n = lectura.segmentos.length;
+      const porSegundaPasada = segundaPasada
+        ? (segundaPasada.mejoro
+          ? ' La primera lectura no era consistente y se releyó con Gemini; se conservó la segunda.'
+          : ' Se hizo una segunda lectura con Gemini y no mejoró la primera, que se conservó: revise las cifras.')
+        : '';
+      const porOcr = respaldoOcr
+        ? ` El documento es un escaneo: ${respaldoOcr.paginasTranscritas} página(s) se transcribieron `
+          + 'con Gemini para comprobar que cada cifra del segmento elegido esté impresa.'
+        : '';
       if (n > 0) {
-        setEeffSegmentadoMsg(`✅ Se identificaron ${n} segmento(s) en el documento. Elija abajo el del contribuyente bajo estudio.`);
+        setEeffSegmentadoMsg(`✅ Se identificaron ${n} segmento(s) en el documento. Elija abajo el del contribuyente bajo estudio.${porSegundaPasada}${porOcr}`);
       } else {
         setEeffSegmentadoMsg('⚠ No se identificó ningún segmento en el documento. Puede ingresar las cifras manualmente.');
       }
@@ -770,7 +787,21 @@ export default function IngestaCifras({ study, updateStudy }) {
               </div>
             )}
 
-            {study.t_lecturaSegmentacion && study.t_lecturaSegmentacion.verificadoContraTexto === false && (
+            {study.t_lecturaSegmentacion && study.t_lecturaSegmentacion.verificadoContraTexto === false
+              && study.t_lecturaSegmentacion.verificadoContraTranscripcion && (
+              <div className="p-3 rounded-lg bg-sky-50 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900 text-[11px] text-sky-900 dark:text-sky-200 flex gap-2 items-center">
+                <FileWarning className="w-4 h-4 flex-shrink-0" />
+                <span>
+                  Documento escaneado, sin capa de texto: las cifras se comprobaron contra una
+                  transcripción independiente hecha con Gemini, no contra el texto del PDF. Eso
+                  confirma que están impresas en el documento, pero no que estén en la columna
+                  correcta: para eso cuenta el cuadre de los segmentos contra el total.
+                </span>
+              </div>
+            )}
+
+            {study.t_lecturaSegmentacion && study.t_lecturaSegmentacion.verificadoContraTexto === false
+              && !study.t_lecturaSegmentacion.verificadoContraTranscripcion && (
               <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 text-[11px] text-amber-900 dark:text-amber-200 flex gap-2 items-center">
                 <FileWarning className="w-4 h-4 flex-shrink-0" />
                 <span>

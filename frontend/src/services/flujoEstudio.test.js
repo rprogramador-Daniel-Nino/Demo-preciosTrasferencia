@@ -284,6 +284,7 @@ test('parcheAlAplicarSegmento aplica las cifras, el segmento, la lectura y anula
     t_lecturaSegmentacion: {
       advertencias: VERIFICACION_TECNOLOGIA.advertencias,
       verificadoContraTexto: true,
+      verificadoContraTranscripcion: false,
       segmentosDisponibles: ['Tecnologia', 'Otros'],
     },
   });
@@ -322,4 +323,18 @@ test('parcheAlCargarEeffSegmentado anula la elección y la lectura anteriores si
   const tras = { ...estudioPrevio, ...parche };
   assert.equal(motorComparableCompleto(tras), false, 'la etapa 4 vuelve a cerrarse');
   assert.deepEqual([tras.t_s, tras.t_c, tras.t_gastos, tras.t_op], [1000, 600, 300, 100]);
+});
+
+test('parcheAlAplicarSegmento publica si la lectura se verificó contra la transcripción de un escaneo', () => {
+  const parche = parcheAlAplicarSegmento({ t_s: 1 }, 'OPERACIÓN VINCULADOS ECONOMICOS', {
+    advertencias: [], verificadoContraTexto: false, verificadoContraTranscripcion: true,
+    segmentosDisponibles: ['A', 'B'],
+  });
+  assert.strictEqual(parche.t_lecturaSegmentacion.verificadoContraTexto, false);
+  assert.strictEqual(parche.t_lecturaSegmentacion.verificadoContraTranscripcion, true);
+});
+
+test('parcheAlAplicarSegmento: sin transcripción queda en false y no en undefined', () => {
+  const parche = parcheAlAplicarSegmento({}, 'A', { advertencias: [], verificadoContraTexto: false, segmentosDisponibles: [] });
+  assert.strictEqual(parche.t_lecturaSegmentacion.verificadoContraTranscripcion, false);
 });

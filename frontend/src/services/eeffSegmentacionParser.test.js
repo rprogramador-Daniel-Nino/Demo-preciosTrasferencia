@@ -144,3 +144,27 @@ test('un segmento con etiqueta vacía (el modelo no transcribió el encabezado) 
     axios.post = originalPost;
   }
 });
+
+test('con `refuerzo`, la segunda pasada lo agrega al prompt y no toca el prompt base', async () => {
+  const axios = (await import('axios')).default;
+  const originalPost = axios.post;
+  let enviado = null;
+  axios.post = async (url, payload) => {
+    enviado = payload;
+    return respuestaGemini({ segmentos: [], total_compania: {} });
+  };
+  try {
+    await parseEeffSegmentadoWithGeminiOCR(mockFile(), '2025', {
+      refuerzo: 'Los ingresos de los segmentos no suman el total.',
+    });
+    const prompt = enviado.contents[0].parts[1].text;
+    assert.ok(prompt.startsWith(EEFF_SEGMENTACION_PROMPT));
+    assert.match(prompt, /SEGUNDA LECTURA/);
+    assert.match(prompt, /no suman el total/);
+
+    await parseEeffSegmentadoWithGeminiOCR(mockFile(), '2025');
+    assert.ok(!/SEGUNDA LECTURA/.test(enviado.contents[0].parts[1].text));
+  } finally {
+    axios.post = originalPost;
+  }
+});

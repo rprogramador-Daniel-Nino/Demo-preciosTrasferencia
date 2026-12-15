@@ -135,6 +135,9 @@ export function parcheAlAplicarSegmento(cifras, etiqueta, verificacion) {
     t_lecturaSegmentacion: {
       advertencias: v.advertencias,
       verificadoContraTexto: v.verificadoContraTexto,
+      /* Un escaneo se verifica contra la transcripción de Gemini: más débil que el texto nativo
+         (no distingue la columna), por eso se publica aparte y la pantalla lo dice. */
+      verificadoContraTranscripcion: Boolean(v.verificadoContraTranscripcion),
       segmentosDisponibles: v.segmentosDisponibles,
     },
   };

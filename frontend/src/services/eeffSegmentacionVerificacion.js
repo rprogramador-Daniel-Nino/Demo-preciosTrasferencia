@@ -33,6 +33,7 @@
 
 import { utilidadOperacionalDe, gastosOperativosDe } from './eeffVerificacion.js';
 import { extraerEstructuraPdfSegmentos, ubicacionDeCifraSegmento } from './eeffSegmentacionColumnas.js';
+import { cifrasDelTexto, cifraApareceEnTexto } from './eeffTextoPdf.js';
 
 /* Tolerancia relativa del cuadre segmentos↔total, por rubro. Más holgada que la milésima
    (`TOLERANCIA_RELATIVA`) de `eeffVerificacion.js` a propósito: ahí la identidad es
@@ -47,7 +48,7 @@ const TOLERANCIA_CUADRE = 0.01;
    nombre que ve el analista en la advertencia. `t_gastos`/`t_op` no están: son derivados
    (paso 1) y no tienen fila propia que verificar — se verifica lo que SÍ está impreso,
    los cuatro insumos de los que salen. */
-const ETIQUETA_RUBRO = {
+export const ETIQUETA_RUBRO = {
   t_s: 'Ingresos de actividades ordinarias',
   t_c: 'Costo de ventas',
   t_gastos_ventas: 'Gastos de ventas',
@@ -99,6 +100,47 @@ function mensajeDeColumna(campo, valor, etiquetaSegmento, donde) {
 }
 
 /**
+ * Los rubros en los que la suma de los segmentos NO reproduce el total de la compañía que el
+ * documento imprime. Vacío si todo cuadra, o si el documento no imprime total.
+ *
+ * Por rubro, no en bruto: un segmento de más en t_s y uno de menos en t_c, en la misma magnitud,
+ * no deben cancelarse y esconder un descuadre real. Nunca bloquea ni lanza.
+ *
+ * @returns {Array<{tipo:'descuadre-segmentos', campo:string, mensaje:string}>}
+ */
+export function descuadresDeLectura(lectura, toleranciaCuadre = TOLERANCIA_CUADRE) {
+  const l = lectura || {};
+  const segmentos = Array.isArray(l.segmentos) ? l.segmentos : [];
+  const totalCompania = l.totalCompania || {};
+  const advertencias = [];
+
+  RUBROS_CUADRE.forEach((campo) => {
+    /* Solo si el documento imprime el total de ese rubro: `Number(null)` es 0 —finito—, y
+       sin este corte un documento sin columna de total (o un `total_compania` vacío del
+       modelo) "descuadraba" cada rubro contra un total de 0. */
+    const bruto = totalCompania[campo];
+    if (bruto === null || bruto === undefined) return;
+    const suma = segmentos.reduce((acc, s) => acc + (Number(s && s[campo]) || 0), 0);
+    const total = Number(bruto);
+    if (!Number.isFinite(total)) return;
+
+    const escala = Math.max(Math.abs(total), 1);
+    const diferencia = Math.abs(suma - total);
+    if (diferencia > escala * toleranciaCuadre) {
+      advertencias.push({
+        tipo: 'descuadre-segmentos',
+        campo,
+        mensaje: `«${ETIQUETA_RUBRO[campo]}»: la suma de los segmentos (${fmtCop(suma)}) no `
+          + `coincide con el total de la compañía que imprime el documento (${fmtCop(total)}); `
+          + `la diferencia es ${fmtCop(diferencia)}. No se bloqueó nada; verifique el prorrateo `
+          + 'entre segmentos contra el estado financiero.',
+      });
+    }
+  });
+  return advertencias;
+}
+
+/**
  * Verifica la lectura de un EEFF segmentado para el segmento elegido y devuelve los
  * campos que la ingesta debe aplicar al estudio.
  *
@@ -135,7 +177,6 @@ export async function verificarEeffSegmentado(lectura, {
 } = {}) {
   const l = lectura || {};
   const segmentos = Array.isArray(l.segmentos) ? l.segmentos : [];
-  const totalCompania = l.totalCompania || {};
 
   const segmento = segmentos.find((s) => s && s.etiqueta === etiquetaSegmento);
   if (!segmento) {
@@ -164,9 +205,14 @@ export async function verificarEeffSegmentado(lectura, {
   };
 
   /* ── 2/3. Verificación por columna contra la geometría del PDF ──
-     Solo con capa de texto, igual que `verificarEeff` hoy: sin ella no hay geometría que
-     construir y no se afirma haber comprobado nada. */
-  const verificadoContraTexto = Boolean(l.textoPdf && String(l.textoPdf).trim());
+     Solo con capa de texto NATIVA, igual que `verificarEeff` hoy: sin ella no hay geometría que
+     construir y no se afirma haber comprobado nada. `textoNativoPdf` lo fija el lector con
+     respaldo (eeffSegmentacionRespaldo.js) ANTES de mezclar la transcripción de Gemini en
+     `textoPdf`; sin ese campo (lecturas de antes del respaldo) manda `textoPdf` como siempre.
+     Si no se distinguieran, el texto transcrito de un escaneo haría creer que hay capa de texto
+     y se buscarían columnas en un PDF que es una foto. */
+  const textoNativo = l.textoNativoPdf !== undefined ? l.textoNativoPdf : l.textoPdf;
+  const verificadoContraTexto = Boolean(textoNativo && String(textoNativo).trim());
 
   if (verificadoContraTexto) {
     const etiquetasSegmentos = segmentos.map((s) => s && s.etiqueta).filter(Boolean);
@@ -192,32 +238,37 @@ export async function verificarEeffSegmentado(lectura, {
     });
   }
 
-  /* ── 4. Cuadre: la suma de TODOS los segmentos contra el total de la compañía ──
-     Por rubro, no en bruto: un segmento de más en t_s y uno de menos en t_c, en la misma
-     magnitud, no deben cancelarse y esconder un descuadre real. */
-  RUBROS_CUADRE.forEach((campo) => {
-    /* Solo si el documento imprime el total de ese rubro: `Number(null)` es 0 —finito—, y
-       sin este corte un documento sin columna de total (o un `total_compania` vacío del
-       modelo) "descuadraba" cada rubro contra un total de 0. */
-    const bruto = totalCompania[campo];
-    if (bruto === null || bruto === undefined) return;
-    const suma = segmentos.reduce((acc, s) => acc + (Number(s && s[campo]) || 0), 0);
-    const total = Number(bruto);
-    if (!Number.isFinite(total)) return;
+  /* ── 3bis. Escaneo con transcripción: la cifra está impresa, no la columna ──
+     Una transcripción no trae geometría y deducir la columna del orden de las celdas es la
+     inferencia posicional que causó el defecto original (ver eeffOcrRespaldo.js), así que aquí
+     solo se comprueba que la cifra EXISTA en el documento: es una segunda lectura
+     independiente de la primera, no una verificación tan fuerte como la nativa. Por eso se
+     publica aparte (`verificadoContraTranscripcion`) y no apaga el aviso del escaneo. El
+     cuadre contra el total —paso 4— sigue siendo la comprobación fuerte de columnas. */
+  const hayTranscripcion = !verificadoContraTexto
+    && Boolean(l.respaldoOcr && l.textoPdf && String(l.textoPdf).trim());
+  if (hayTranscripcion) {
+    const impresas = cifrasDelTexto(l.textoPdf);
+    RUBROS_VERIFICABLES.forEach((campo) => {
+      const valor = segmento[campo];
+      if (valor === null || valor === undefined) return;
+      if (!cifraApareceEnTexto(valor, impresas)) {
+        advertencias.push({
+          tipo: 'cifra-no-impresa-en-transcripcion',
+          campo,
+          mensaje: `«${ETIQUETA_RUBRO[campo]}» del segmento «${etiquetaSegmento}»: la lectura tomó `
+            + `${fmtCop(valor)}, pero esa cifra no aparece en la transcripción independiente del `
+            + 'documento escaneado. Se mantuvo la cifra leída; verifíquela contra el estado financiero.',
+        });
+      }
+    });
+  }
 
-    const escala = Math.max(Math.abs(total), 1);
-    const diferencia = Math.abs(suma - total);
-    if (diferencia > escala * toleranciaCuadre) {
-      advertencias.push({
-        tipo: 'descuadre-segmentos',
-        campo,
-        mensaje: `«${ETIQUETA_RUBRO[campo]}»: la suma de los segmentos (${fmtCop(suma)}) no `
-          + `coincide con el total de la compañía que imprime el documento (${fmtCop(total)}); `
-          + `la diferencia es ${fmtCop(diferencia)}. No se bloqueó nada; verifique el prorrateo `
-          + 'entre segmentos contra el estado financiero.',
-      });
-    }
-  });
+  /* ── 4. Cuadre: la suma de TODOS los segmentos contra el total de la compañía ──
+     Es una propiedad de la LECTURA y no del segmento elegido, así que vive en
+     `descuadresDeLectura`: la segunda pasada de Gemini (eeffSegmentacionRespaldo.js) la necesita
+     ANTES de que el analista elija nada. */
+  advertencias.push(...descuadresDeLectura(l, toleranciaCuadre));
 
   /* ── 5. Las etiquetas disponibles, para el selector de la UI ── */
   const segmentosDisponibles = segmentos.map((s) => s && s.etiqueta);
@@ -226,6 +277,7 @@ export async function verificarEeffSegmentado(lectura, {
     campos,
     advertencias,
     verificadoContraTexto,
+    verificadoContraTranscripcion: hayTranscripcion,
     segmentosDisponibles,
   };
 }

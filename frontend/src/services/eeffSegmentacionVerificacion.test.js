@@ -250,3 +250,92 @@ test('con capa de texto, una cifra que no calza con su columna advierte pero no 
   assert.ok(advertencia, 'debe advertir sobre el costo de ventas que no coincide con su columna');
   assert.equal(v.campos.t_c, 999, 'la cifra leída se mantiene: no hay pasada a notas que la reemplace para un segmento');
 });
+
+/* ── Escaneos: verificación contra la transcripción de Gemini y cuadre reutilizable ──
+   Caso ON OFF SOLUCIONES EN LINEA 2025: el estado segmentado es una FOTO (CamScanner), sin
+   capa de texto. Antes la verificación se saltaba entera; ahora la transcripción por OCR
+   permite al menos comprobar que cada cifra está impresa en el documento. */
+
+import { descuadresDeLectura } from './eeffSegmentacionVerificacion.js';
+
+const ETIQUETA_VINC = 'OPERACIÓN VINCULADOS ECONOMICOS';
+const lecturaOnOff = (extra = {}) => ({
+  segmentos: [
+    { etiqueta: 'TERCEROS INDEPENDIENTES', t_s: 13904740477, t_c: 6830140783, t_gastos_ventas: 9824708990, t_gastos_administracion: 4441219648, rotulos: {} },
+    { etiqueta: 'OPERACIÓN PARAISOS FISCALES', t_s: 0, t_c: 0, t_gastos_ventas: 0, t_gastos_administracion: 0, rotulos: {} },
+    { etiqueta: ETIQUETA_VINC, t_s: 9335223712, t_c: 3100652470, t_gastos_ventas: 2407635230, t_gastos_administracion: 1603309560, rotulos: {} },
+  ],
+  totalCompania: { t_s: 23239964189, t_c: 9930793253, t_gastos_ventas: 12232344220, t_gastos_administracion: 6044529208 },
+  textoPdf: '',
+  ...extra,
+});
+
+const TRANSCRIPCION_ON_OFF = `--- Página 1 ---
+Ingresos 2025 | 13.904.740.477 | 0 | 9.335.223.712 | 23.239.964.189
+Costos | 6.830.140.783 | | 3.100.652.470 | 9.930.793.253
+Gastos de Administracion | 4.441.219.648 | 0 | 1.603.309.560 | 6.044.529.208
+Gastos de Ventas | 9.824.708.990 | 0 | 2.407.635.230 | 12.232.344.220`;
+
+const sinGeometria = async () => { throw new Error('un escaneo no tiene geometría que leer'); };
+
+test('descuadresDeLectura: la lectura de ON OFF cuadra y no devuelve nada', () => {
+  assert.deepStrictEqual(descuadresDeLectura(lecturaOnOff()), []);
+});
+
+test('descuadresDeLectura: nombra el rubro que no suma, sin necesidad de elegir un segmento', () => {
+  const mala = lecturaOnOff();
+  mala.segmentos[2].t_s = 9000000000;
+  const d = descuadresDeLectura(mala);
+  assert.strictEqual(d.length, 1);
+  assert.strictEqual(d[0].tipo, 'descuadre-segmentos');
+  assert.strictEqual(d[0].campo, 't_s');
+});
+
+test('escaneo con transcripción: las cuatro cifras impresas verifican sin pasar por la geometría', async () => {
+  const lectura = lecturaOnOff({
+    textoPdf: TRANSCRIPCION_ON_OFF, textoNativoPdf: '', respaldoOcr: { paginasTranscritas: 1, paginasOmitidas: 0 },
+  });
+  const v = await verificarEeffSegmentado(lectura, {
+    etiquetaSegmento: ETIQUETA_VINC, anioEstudio: '2025', extraerEstructura: sinGeometria,
+  });
+  assert.strictEqual(v.verificadoContraTexto, false, 'no hay capa de texto nativa');
+  assert.strictEqual(v.verificadoContraTranscripcion, true);
+  assert.deepStrictEqual(v.advertencias, []);
+  assert.strictEqual(v.campos.t_op, 2223626452);
+});
+
+test('escaneo con transcripción: una cifra que la transcripción no trae advierte, pero no se descarta', async () => {
+  const lectura = lecturaOnOff({
+    textoPdf: TRANSCRIPCION_ON_OFF, textoNativoPdf: '', respaldoOcr: { paginasTranscritas: 1, paginasOmitidas: 0 },
+  });
+  lectura.segmentos[2].t_s = 9335223999;
+  const v = await verificarEeffSegmentado(lectura, {
+    etiquetaSegmento: ETIQUETA_VINC, anioEstudio: '2025', extraerEstructura: sinGeometria,
+  });
+  const aviso = v.advertencias.find((a) => a.tipo === 'cifra-no-impresa-en-transcripcion');
+  assert.ok(aviso, 'debe avisar que 9.335.223.999 no está impreso');
+  assert.strictEqual(aviso.campo, 't_s');
+  assert.strictEqual(v.campos.t_s, 9335223999, 'la cifra leída se mantiene, como en la verificación por columna');
+});
+
+test('escaneo sin transcripción (el OCR falló): sigue sin verificar y lo dice', async () => {
+  const v = await verificarEeffSegmentado(lecturaOnOff(), {
+    etiquetaSegmento: ETIQUETA_VINC, anioEstudio: '2025', extraerEstructura: sinGeometria,
+  });
+  assert.strictEqual(v.verificadoContraTexto, false);
+  assert.strictEqual(v.verificadoContraTranscripcion, false);
+});
+
+test('con capa de texto nativa la transcripción no sustituye a la geometría', async () => {
+  let pidioGeometria = false;
+  const lectura = lecturaConTexto();
+  lectura.textoNativoPdf = lectura.textoPdf;
+  lectura.respaldoOcr = { paginasTranscritas: 1 };
+  const v = await verificarEeffSegmentado(lectura, {
+    etiquetaSegmento: 'Tecnologia', anioEstudio: '2025',
+    extraerEstructura: async () => { pidioGeometria = true; return estructuraSegmentosDeFilas(FILAS_OFIMIO, ['Tecnologia', 'Otros']); },
+  });
+  assert.strictEqual(pidioGeometria, true);
+  assert.strictEqual(v.verificadoContraTexto, true);
+  assert.strictEqual(v.verificadoContraTranscripcion, false);
+});
