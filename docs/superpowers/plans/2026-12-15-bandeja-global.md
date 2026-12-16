@@ -423,23 +423,30 @@ git commit -m "feat: BandejaEstudios.jsx - abrir filas ajenas y distinguir de qu
 
 **Files:** ninguno nuevo; verificación de todo lo anterior.
 
-- [ ] **Step 1: Suite completa**
+- [x] **Step 1: Suite completa**
 
 Run: `npm test`
 Expected: mismo resultado base que antes de este plan (3305 pasan / 42 fallos
 preexistentes de fixtures de PDF ajenas a este cambio) — sin fallos nuevos.
+Corrido 2026-12-16: 3354 pruebas, 3305 pasan, 42 fallos — exactamente los 42
+preexistentes (fixtures de PDF del Cpanel retirado), sin fallos nuevos.
 
-- [ ] **Step 2: Lint y build del frontend**
+- [x] **Step 2: Lint y build del frontend**
 
 Run: `npm run lint --prefix frontend && npm run build --prefix frontend`
 Expected: ambos en verde.
+Corrido 2026-12-16: lint encontró un import muerto nuevo (`listarEstudios` sin
+uso en `App.jsx`, resto de la migración a `listarEstudiosGlobal` del commit
+`f308db3`) — retirado. Build en verde tras el fix, sin cambio de hash en
+`public/gestor-reportes` (ya se descartaba por tree-shaking).
 
-- [ ] **Step 3: Smoke test**
+- [x] **Step 3: Smoke test**
 
 Run: `node frontend/smoke_panel.mjs`
 Expected: sin regresión (no cubre `Dashboard.jsx`/`BandejaEstudios.jsx`
 directamente, pero confirma que el resto de componentes que sí renderiza sigue
 sano tras el cambio de `App.jsx`).
+Corrido 2026-12-16: todas las comprobaciones pasaron, sin regresión.
 
 - [ ] **Step 4: Confirmar con el usuario antes de desplegar**
 

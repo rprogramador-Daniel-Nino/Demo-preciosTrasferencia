@@ -15,7 +15,7 @@ import ChatFlotante from './components/chat/ChatFlotante';
 import { guardarJSON } from './services/persistenciaLocal';
 import { observarSesion, cerrarSesion } from './services/sesion';
 import {
-  usuarioDeSesion, guardarEstudio, leerEstudio, listarEstudios,
+  usuarioDeSesion, guardarEstudio, leerEstudio,
   guardarCliente, migrarDesdeLocalStorage, migrarDesdeRaiz,
   leerEstudioCompartido, guardarEstudioCompartido,
   leerFilaIndice, crearEstudioConIndice,
