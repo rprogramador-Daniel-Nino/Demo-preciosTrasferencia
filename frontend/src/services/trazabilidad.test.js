@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import {
   aFilas, agruparFilas, resumenPorPersona, filtrarFilas, formatearValor, formatearAntesDespues, volvioAlOriginal, valoresIguales,
-  canonico, hashEvento, verificarCadena,
+  canonico, hashEvento, verificarCadena, filasVisibles,
 } from './trazabilidad.js';
 
 const MIN = 60 * 1000;
@@ -153,6 +153,38 @@ test('filtrarFilas por persona, grupo y campo', () => {
   assert.strictEqual(filtrarFilas(filas, {}).length, 3);
   assert.strictEqual(filtrarFilas(filas).length, 3);
   assert.strictEqual(filtrarFilas(filas, { porUid: '', grupo: '', campo: '' }).length, 3, 'vacío = sin filtro');
+});
+
+test('filasVisibles agrupa antes de filtrar: con el filtro de persona no funde las ediciones de A a través de la de B', () => {
+  const filas = aFilas([
+    evento(1, T0, 'u1', [escalar('t_s', 100, 200)]),
+    evento(2, T0 + MIN, 'u2', [escalar('t_s', 200, 300)]),
+    evento(3, T0 + 2 * MIN, 'u1', [escalar('t_s', 300, 100)]),
+  ]);
+  // Filtrar primero dejaría las dos de A seguidas y las fundiría en 100 → 100 («volvió al original»).
+  const deA = filasVisibles(filas, { porUid: 'u1' }, true);
+  assert.deepStrictEqual(
+    deA.map((f) => [f.seq, f.porUid, f.antes, f.despues, f.repeticiones]),
+    [[1, 'u1', 100, 200, undefined], [3, 'u1', 300, 100, undefined]],
+  );
+  assert.ok(deA.every((f) => !volvioAlOriginal(f)), 'ninguna fila dice que volvió al original');
+  // Sin filtro el resultado es el mismo conjunto agrupado; con agrupar=false, las filas tal cual.
+  assert.strictEqual(filasVisibles(filas, {}, true).length, 3);
+  assert.strictEqual(filasVisibles(filas, { porUid: 'u1' }, false).length, 2);
+});
+
+test('filasVisibles sigue fundiendo las ediciones seguidas de la misma persona', () => {
+  const filas = aFilas([
+    evento(1, T0, 'u1', [escalar('t_s', 100, 200)]),
+    evento(2, T0 + MIN, 'u1', [escalar('t_s', 200, 300)]),
+    evento(3, T0 + 2 * MIN, 'u2', [escalar('ciiu', '1', '2', 'contribuyente')]),
+  ]);
+  const deA = filasVisibles(filas, { porUid: 'u1' }, true);
+  assert.strictEqual(deA.length, 1);
+  assert.strictEqual(deA[0].antes, 100);
+  assert.strictEqual(deA[0].despues, 300);
+  assert.strictEqual(deA[0].repeticiones, 2);
+  assert.deepStrictEqual(filasVisibles(null), []);
 });
 
 test('formatearValor da moneda con separador de miles para t_s y "—" para null', () => {

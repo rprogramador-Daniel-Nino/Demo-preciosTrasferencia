@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { RefreshCw, TriangleAlert, History, ShieldQuestion, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { leerAuditoria } from '../services/firestoreRepo';
 import {
-  aFilas, agruparFilas, resumenPorPersona, filtrarFilas, formatearValor, formatearAntesDespues, volvioAlOriginal, verificarCadena,
+  aFilas, filasVisibles, resumenPorPersona, formatearValor, formatearAntesDespues, volvioAlOriginal, verificarCadena,
 } from '../services/trazabilidad';
 
 /* Trazabilidad del estudio: quién cambió qué y cuándo, a partir del registro que escribe el
@@ -261,10 +261,7 @@ export function TrazabilidadContenido({
     return [...vistos.entries()].sort((a, b) => a[1].localeCompare(b[1], 'es'));
   }, [filas]);
 
-  const visibles = useMemo(() => {
-    const filtradas = filtrarFilas(filas, filtros);
-    return agrupar ? agruparFilas(filtradas) : filtradas;
-  }, [filas, filtros, agrupar]);
+  const visibles = useMemo(() => filasVisibles(filas, filtros, agrupar), [filas, filtros, agrupar]);
 
   const dias = useMemo(() => {
     const mapa = new Map();

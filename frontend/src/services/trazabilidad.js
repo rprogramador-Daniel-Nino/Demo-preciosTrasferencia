@@ -149,6 +149,18 @@ export function filtrarFilas(filas, { porUid, grupo, campo } = {}) {
     && (!campo || f.campo === campo));
 }
 
+/**
+ * Las filas que ve la pantalla: primero se agrupa y después se filtra. Al revés, con un filtro
+ * de persona las ediciones de A sobre un campo quedarían seguidas por haber quitado la de B
+ * en medio, y se fundirían ocultando el cambio de B (y hasta diciendo «volvió al valor
+ * original»). Agrupar antes es seguro: la fusión es por campo y solo junta filas de la misma
+ * persona, así que el filtro (persona, etapa o campo) no parte ningún grupo ya formado.
+ */
+export function filasVisibles(filas, filtros, agrupar = true) {
+  const base = agrupar ? agruparFilas(filas) : (Array.isArray(filas) ? filas : []);
+  return filtrarFilas(base, filtros);
+}
+
 /* Campos que son dinero (pesos): los rubros del estado financiero (`t_*`), el monto de la
    operación y las cifras de cada comparable. El resto de números (año, tasas) no lleva
    separador de miles: «2025» no es «2.025». */
