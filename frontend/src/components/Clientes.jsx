@@ -5,7 +5,7 @@ import { listarClientes, estudiosDelCliente } from '../services/firestoreRepo';
 /* Catálogo de contribuyentes. La colección se llena sola —cada guardado de estudio
    escribe su cliente—, pero hasta ahora no había dónde verla, así que crear el estudio
    del año siguiente obligaba a volver a digitar los datos o a recargar el RUT. */
-export default function Clientes({ usuario, nuevoEstudioDesdeCliente, selectStudy }) {
+export default function Clientes({ usuario, nuevoEstudioDesdeCliente, selectStudy, abrirEstudioAjeno }) {
   const [clientes, setClientes] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
@@ -43,6 +43,16 @@ export default function Clientes({ usuario, nuevoEstudioDesdeCliente, selectStud
     } catch (err) {
       console.error('[clientes] no se pudieron leer los estudios de ' + nit, err);
       setEstudios(prev => ({ ...prev, [nit]: [] }));
+    }
+  };
+
+  /* Mismo criterio que `abrirEstudioDesdeBusqueda` en App.jsx: propio por el índice
+     local, ajeno por `abrirEstudioAjeno` (que internamente usa `abrirCompartido`). */
+  const abrir = (estudio) => {
+    if (estudio.uid && estudio.uid !== (usuario && usuario.uid)) {
+      abrirEstudioAjeno({ uid: estudio.uid, id: estudio.id, actualizadoPorNombre: estudio.actualizadoPorNombre });
+    } else {
+      selectStudy(estudio.id);
     }
   };
 
@@ -151,12 +161,19 @@ export default function Clientes({ usuario, nuevoEstudioDesdeCliente, selectStud
                                   {estudios[cliente.id].map(e => (
                                     <button
                                       key={e.id}
-                                      onClick={() => selectStudy(e.id)}
+                                      onClick={() => abrir(e)}
                                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 hover:bg-white dark:hover:bg-zinc-800"
-                                      title="Abrir este estudio"
+                                      title={e.uid && e.uid !== (usuario && usuario.uid)
+                                        ? `Abrir este estudio (de ${e.actualizadoPorNombre || 'otro consultor'})`
+                                        : 'Abrir este estudio'}
                                     >
                                       <FileText className="w-3 h-3" />
                                       {e.anio}
+                                      {e.uid && e.uid !== (usuario && usuario.uid) && (
+                                        <span className="text-[10px] text-zinc-400">
+                                          ({e.actualizadoPorNombre || 'otro consultor'})
+                                        </span>
+                                      )}
                                     </button>
                                   ))}
                                 </span>

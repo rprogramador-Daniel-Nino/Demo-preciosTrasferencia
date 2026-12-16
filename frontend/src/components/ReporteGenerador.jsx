@@ -6,7 +6,7 @@ import { Upload, FileDown, Edit3, Loader2, Sparkles, Check, FileText, AlertTrian
 import mammoth from 'mammoth';
 import { diagnosticarCobertura, sincronizarMatrizConMuestra } from '../services/tablasInforme';
 import {
-  normalizarActividad, claveActividad, corridaSectorIncompleta, debeRegenerarSector,
+  normalizarActividad, claveActividad, corridaSectorIncompleta,
 } from '../services/analisisMercado';
 import {
   extraerReferencia, estiloBaseDe, versionDe, loQueFaltaPorVersion, VERSION_EXTRACTOR,
@@ -276,9 +276,19 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
   };
 
   /* Dispara la redacción en vivo si hace falta, o aplica el caché de Firestore si ya
-     existe uno vigente — mismo criterio en la carga inicial y en "Actualizar información".
-     `datos` es lo que acaba de devolver leerAnalisisMercado() (puede ser null). */
-  async function aplicarNarrativaMacro(datos) {
+     existe uno vigente.
+     `datos` es lo que acaba de devolver leerAnalisisMercado() (puede ser null).
+
+     `soloSiFalta`: en la carga inicial (2026-12-16) solo se redacta si NUNCA hubo
+     caché para este estudio — un caché vigente pero desactualizado por el refresco
+     mensual del cron se muestra tal cual, sin gastar una llamada de IA solo por abrir
+     el estudio. "Actualizar información" sigue usando el criterio completo
+     (`necesitaRedaccion`, que sí detecta el caché desactualizado) porque es la acción
+     explícita para refrescarlo. Antes de este cambio, abrir CUALQUIER estudio después
+     del refresco mensual disparaba la redacción de nuevo —reportado como "el sistema
+     volvió a hacer el análisis de un estudio que ya lo tenía"—, aunque el caché
+     existente siguiera siendo contenido válido. */
+  async function aplicarNarrativaMacro(datos, { soloSiFalta = false } = {}) {
     if (!datos) return;
     let cache;
     try {
@@ -287,7 +297,7 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
       console.error('No se pudo leer el caché de narrativa macro de Firestore:', err);
       return;
     }
-    if (necesitaRedaccion(datos, cache)) {
+    if (soloSiFalta ? !cache : necesitaRedaccion(datos, cache)) {
       setRedactandoMacro(true);
       redactarNarrativaMacroEnVivo(datos.series || {}, Number(study && study.anio) || 2025)
         .then(async (narrativaEnVivo) => {
@@ -318,7 +328,7 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
   useEffect(() => {
     let vivo = true;
     leerAnalisisMercado()
-      .then((datos) => { if (vivo) { setAnalisisMercado(datos); aplicarNarrativaMacro(datos); } })
+      .then((datos) => { if (vivo) { setAnalisisMercado(datos); aplicarNarrativaMacro(datos, { soloSiFalta: true }); } })
       .catch((err) => {
         console.error('No se pudo leer el análisis de mercado de Firestore:', err);
         if (vivo) setAnalisisMercado(null);
@@ -361,29 +371,19 @@ export default function ReporteGenerador({ study, updateStudy, estudioId, usuari
       try {
         let doc = await leerAnalisisSector(clave);
         const yaTieneEsteAnio = doc && doc.porAnio && doc.porAnio[String(year)];
-        /* Una corrida anterior al 2026-08-13 no trae `narrativa.introduccion`, y como la
-           clave de caché es solo actividad+año se reutilizaría tal cual: el hueco de entrada
-           de III.C saldría con el marcador de pendiente para siempre. Se rehace sola, porque
-           dejar una casilla por completar en la Sección III no es una opción.
-
-           `debeRegenerarSector` acota el gasto a un solo intento automático por corrida, con
-           la propia corrida como memoria (`intentoRegeneracionAutomatica`, que escribe el
-           backend si el reintento sigue saliendo incompleto) — no un `Set` en memoria del
-           navegador, que se perdía en cada recarga completa y volvía a intentarlo. Si tras
-           ese intento sigue incompleta, queda el botón «Regenerar III.C» para insistir a
-           mano. */
-        const rehacer = debeRegenerarSector(yaTieneEsteAnio);
-
-        if (!yaTieneEsteAnio || rehacer) {
+        /* Se genera sola solo si NO HAY NADA para esta actividad+año —sin eso, la
+           Sección III saldría vacía desde el primer momento—. Una corrida que YA existe
+           pero quedó incompleta (anterior al 2026-08-13, sin `narrativa.introduccion`)
+           ya no se reintenta aquí: antes se rehacía sola una vez por corrida
+           (`debeRegenerarSector`/`intentoRegeneracionAutomatica`), pero eso disparaba una
+           llamada de IA con solo abrir el estudio, incluso para una corrida que ya tenía
+           casi todo el contenido. Completarla ahora es siempre a mano, con el botón
+           «Regenerar III.C» (`regenerarSector`, más abajo) — el banner de
+           `sectorIncompleto` sigue avisando que falta. */
+        if (!yaTieneEsteAnio) {
           if (vivo) setSectorEnCurso(true);
           try {
             doc = await pedirAnalisisSector(actividadTexto, year);
-          } catch (err) {
-            /* Si la que falla es la REGENERACIÓN, se conserva la corrida vieja: incompleta
-               es mejor que ninguna —trae comportamiento, comercio exterior, proyección y
-               conclusiones— y el marcador del hueco de entrada ya avisa de lo que falta. */
-            if (!yaTieneEsteAnio) throw err;
-            console.error('No se pudo rehacer la corrida del sector; se conserva la anterior:', err);
           } finally {
             if (vivo) setSectorEnCurso(false);
           }

@@ -984,7 +984,13 @@ export default function App() {
 
       {/* Vistas de la base compartida: no dependen de tener un estudio abierto. */}
       {activeTab === 'clientes' && (
-        <Clientes usuario={usuario} nuevoEstudioDesdeCliente={nuevoEstudioDesdeCliente} selectStudy={selectStudy} />
+        <Clientes
+          usuario={usuario}
+          nuevoEstudioDesdeCliente={nuevoEstudioDesdeCliente}
+          selectStudy={selectStudy}
+          abrirEstudioAjeno={({ uid, id, actualizadoPorNombre }) =>
+            abrirCompartido({ duenoUid: uid, id, duenoNombre: actualizadoPorNombre })}
+        />
       )}
 
       {activeTab === 'catalogo' && <CatalogoHistorico usuario={usuario} />}

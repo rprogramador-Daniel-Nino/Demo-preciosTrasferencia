@@ -17,6 +17,14 @@
       ]
     },
     {
+      "collectionGroup": "estudios",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        { "fieldPath": "clienteNit", "order": "ASCENDING" },
+        { "fieldPath": "anio", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "comparablesHistoricas",
       "queryScope": "COLLECTION",
       "fields": [

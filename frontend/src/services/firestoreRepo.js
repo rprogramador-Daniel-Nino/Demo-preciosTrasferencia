@@ -536,26 +536,25 @@ export async function leerCliente(nit, usuario) {
 }
 
 /**
- * Estudios de un mismo contribuyente, del más reciente al más antiguo.
- *
- * TODO (Fase 2, Cambio 2 — bandeja): sigue limitada a `coleccion(usuario, ESTUDIOS)`,
- * es decir, solo ve los estudios del consultor en sesión. Con estudios compartidos
- * entre todo el equipo eso ya no es cierto en general —el estudio de este
- * contribuyente puede estar bajo el `usuarios/{uid}/estudios` de OTRO consultor—, pero
- * ampliarla a un `collectionGroup` aquí dejaría `Clientes.jsx` ofreciendo abrir
- * estudios que `selectStudy(id)` no sabe localizar (solo busca en el espacio propio):
- * sería una mitad de arreglo que rompe el botón «abrir». La Fase 2 ya va a rediseñar
- * cómo se abre un estudio ajeno (reutilizando `leerEstudioCompartido`/`duenoUid`,
- * igual que la bandeja de "compartidos conmigo"); este TODO se cierra ahí, no antes.
+ * Estudios de un mismo contribuyente, del más reciente al más antiguo — de TODO el
+ * equipo, no solo del consultor en sesión (igual que `listarEstudiosGlobal`): con
+ * estudios compartidos, el estudio de este contribuyente puede estar bajo el
+ * `usuarios/{uid}/estudios` de OTRO consultor. Cada fila trae su `uid` para que quien
+ * la abra (`Clientes.jsx`) decida entre `selectStudy` (propio) o `abrirCompartido`
+ * (ajeno), el mismo criterio que ya resuelve `abrirEstudioDesdeBusqueda` en App.jsx.
  */
 export async function estudiosDelCliente(nit, usuario, tope = 20) {
   const clave = normalizarNit(nit);
   if (!clave) return [];
   const consulta = query(
-    coleccion(usuario, ESTUDIOS), where('clienteNit', '==', clave), orderBy('anio', 'desc'), limit(tope)
+    collectionGroup(db, ESTUDIOS), where('clienteNit', '==', clave), orderBy('anio', 'desc'), limit(tope)
   );
   const instantanea = await getDocs(consulta);
-  return instantanea.docs.map(d => ({ id: d.id, ent: d.data().ent, anio: d.data().anio }));
+  return instantanea.docs.map(d => {
+    const datos = d.data();
+    const uid = d.ref.parent.parent ? d.ref.parent.parent.id : '';
+    return { ...filaIndice(d.id, datos), uid };
+  });
 }
 
 /* ══════════════ comparables históricas (el catálogo) ══════════════ */
