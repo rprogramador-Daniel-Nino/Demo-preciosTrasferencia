@@ -230,8 +230,20 @@ export default function App() {
          Ninguna de las tres etapas tarda de forma legítima medio minuto. Pasado ese tiempo se
          declara caído y se NOMBRA la etapa, que es lo que permite saber dónde mirar. No se
          cancela nada —no se puede abortar una escritura de Firestore a medias, y si acaba
-         llegando, mejor—: lo que se corrige es el silencio. */
-      vigilante.current = setTimeout(() => {
+         llegando, mejor—: lo que se corrige es el silencio.
+
+         `miVigilante` es la variable local de ESTE intento; `vigilante.current` solo la
+         refleja para quien quiera mirarla desde fuera. Si un cambio nuevo en `study` llega
+         mientras este intento sigue colgado —el caso típico es el cribado de Capital IQ
+         traduciendo varios criterios seguidos con IA, cada uno reescribiendo `study`—, el
+         efecto se vuelve a montar y antes se cancelaba aquí el vigilante del intento
+         anterior, que es justo el que estaba vigilando el cuelgue real: la barra se
+         quedaba en «guardando…» sin aviso aunque llevara minutos colgada. Reportado en
+         vivo 2026-12-16 con un estudio compartido con permiso de edición. Por eso ahora el
+         cleanup del efecto (más abajo) ya no toca `vigilante.current`, y el `finally` de
+         cada intento solo apaga el SUYO, comparando antes de tocar la ref compartida, para
+         que un intento viejo tampoco apague por error el vigilante de uno más nuevo. */
+      const miVigilante = setTimeout(() => {
         if (etapaRef.current === '') return;
         const donde = {
           anexos: 'guardando las páginas de los anexos en este navegador',
@@ -267,6 +279,7 @@ export default function App() {
           + 'de ahora NO se está guardando: copie aparte lo último antes de seguir.' + pista
         );
       }, TOPE_GUARDADO);
+      vigilante.current = miVigilante;
 
       try {
         const { local } = separarEstudio(study);
@@ -348,15 +361,23 @@ export default function App() {
            es lo mismo que un fallo silencioso, y ese era el problema de partida. */
         setAvisoSesion((err && err.message) || 'No se pudo guardar el estudio en la nube.');
       } finally {
-        /* El vigilante se retira pase lo que pase: si no, un guardado que acabó en error
-           dispararía además su aviso treinta segundos después, pisando el motivo real. */
-        if (vigilante.current) { clearTimeout(vigilante.current); vigilante.current = null; }
+        /* El vigilante de ESTE intento se retira pase lo que pase: si no, un guardado que
+           acabó en error dispararía además su aviso treinta segundos después, pisando el
+           motivo real. Se apaga por su variable local (`miVigilante`), nunca por
+           `vigilante.current` a secas: si mientras este intento corría ya empezó uno
+           nuevo (`study` volvió a cambiar y el efecto se repitió), esa ref ya apunta al
+           vigilante del intento nuevo, y tocarla a ciegas apagaría la vigilancia de un
+           guardado que todavía sigue en curso. */
+        clearTimeout(miVigilante);
+        if (vigilante.current === miVigilante) vigilante.current = null;
       }
     }, RETARDO_GUARDADO);
 
     return () => {
+      /* Solo se cancela el debounce que todavía no arrancó. El vigilante de un intento ya
+         en curso NO se toca aquí: ver la nota en su propia declaración, más arriba, sobre
+         por qué cancelarlo en cada cambio de `study` dejaba un guardado colgado sin aviso. */
       if (temporizador.current) clearTimeout(temporizador.current);
-      if (vigilante.current) clearTimeout(vigilante.current);
     };
   }, [study, activeStudyId, usuario, estudioAjeno]);
 
@@ -916,14 +937,25 @@ export default function App() {
           }
           const resultado = validarEtapa(numero, study);
           const mostrarErrores = !!mostrarErroresEtapa[activeTab] && !resultado.ok;
+          /* Mientras el guardado anterior sigue en curso, confirmar la etapa activa
+             dispararía uno nuevo encima del que todavía no terminó —dos escrituras a la
+             vez sobre el mismo estudio—. Se bloquea el botón en vez de dejarlo avanzar:
+             así solo hay un guardado en vuelo cada vez. Con error no se bloquea: ya hay
+             un aviso aparte y no tiene sentido impedir avanzar para siempre. */
+          const guardandoAhora = estadoGuardado === 'guardando';
           return (
             <>
               <button
                 onClick={confirmarEtapaActual}
-                title="Confirmar esta etapa y desbloquear la siguiente"
-                className="px-2 py-0.5 rounded border border-emerald-500 bg-emerald-500 text-white hover:bg-emerald-600"
+                disabled={guardandoAhora}
+                title={guardandoAhora
+                  ? 'Esperando a que termine de guardar antes de confirmar la etapa'
+                  : 'Confirmar esta etapa y desbloquear la siguiente'}
+                className={'px-2 py-0.5 rounded border ' + (guardandoAhora
+                  ? 'border-zinc-300 bg-zinc-200 text-zinc-500 cursor-not-allowed dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-500'
+                  : 'border-emerald-500 bg-emerald-500 text-white hover:bg-emerald-600')}
               >
-                Confirmar etapa
+                {guardandoAhora ? textoGuardando(etapaGuardado) : 'Confirmar etapa'}
               </button>
               {mostrarErrores && (
                 <span className="text-rose-600 dark:text-rose-400 font-semibold">
