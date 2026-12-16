@@ -16,6 +16,7 @@ const GEMINI_MODEL_DEFAULT = 'gemini-3.5-flash';
 const GMAIL_USER = defineSecret('GMAIL_USER');
 const GMAIL_APP_PASSWORD = defineSecret('GMAIL_APP_PASSWORD');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const {
   debeCaerAGemini, aPeticionGemini, aRespuestaAnthropic, PROVEEDOR_GEMINI, CABECERA_PROVEEDOR,
 } = require('./fallbackGemini');
@@ -920,3 +921,40 @@ exports.refrescarTasaPrestamo = onRequest(
   }
 );
 
+/* ── Trazabilidad del estudio ──────────────────────────────────────────────────────────
+   PRIMER disparador de Firestore del proyecto (el resto son onRequest/onSchedule). Cada vez
+   que se escribe `usuarios/{uid}/estudios/{estudioId}` registra, en `auditoria/` y
+   `auditoriaCabeza/` bajo ese mismo estudio, qué campos clave cambiaron y quién lo guardó.
+   La lógica y su razón de ser están en `auditoriaRegistrar.js`; aquí solo se cablea con el
+   Admin real. `retry: true`: un evento que falla se reintenta, y por eso el registro es
+   idempotente por `event.id`. El autor es `actualizadoPor` del documento, no el uid de la
+   ruta (que es el creador del estudio). */
+const CACHE_AUTORES = new Map();
+
+async function resolverAutorAuditoria(uid) {
+  if (CACHE_AUTORES.has(uid)) return CACHE_AUTORES.get(uid);
+  const { getAuth } = require('firebase-admin/auth');
+  const usuario = await getAuth().getUser(uid);
+  const autor = {
+    nombre: usuario.displayName || usuario.email || '',
+    correo: usuario.email || '',
+  };
+  CACHE_AUTORES.set(uid, autor);
+  return autor;
+}
+
+exports.auditarCambiosEstudio = onDocumentWritten(
+  { document: 'usuarios/{uid}/estudios/{estudioId}', region: 'us-central1', retry: true },
+  async (event) => {
+    const { getFirestore } = require('firebase-admin/firestore');
+    const { asegurarAppFirebasePorDefecto } = require('./firebaseAdmin');
+    const { manejarEventoAuditoria } = require('./auditoriaRegistrar');
+    asegurarAppFirebasePorDefecto();
+    const db = getFirestore();
+    await manejarEventoAuditoria(event, {
+      db,
+      resolverAutor: resolverAutorAuditoria,
+      leerDocumento: (ruta) => db.doc(ruta).get(),
+    });
+  }
+);

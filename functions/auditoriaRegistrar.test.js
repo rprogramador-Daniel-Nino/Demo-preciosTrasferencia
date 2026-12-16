@@ -1,0 +1,290 @@
+const { test } = require('node:test');
+const assert = require('node:assert');
+const { Timestamp } = require('firebase-admin/firestore');
+const { extraerEstadoClave } = require('./auditoriaEstudio');
+const { registrarAuditoria, manejarEventoAuditoria } = require('./auditoriaRegistrar');
+
+const RUTA = 'usuarios/uCreador/estudios/est1';
+const EN_MS = 1765900000000;
+
+/* Firestore rechaza undefined en cualquier profundidad (y arreglos dentro de arreglos). */
+function validarEscribible(valor, ruta = 'dato') {
+  assert.notStrictEqual(valor, undefined, `${ruta} es undefined`);
+  if (Array.isArray(valor)) {
+    valor.forEach((x, i) => {
+      assert.ok(!Array.isArray(x), `${ruta}[${i}] es un arreglo anidado`);
+      validarEscribible(x, `${ruta}[${i}]`);
+    });
+  } else if (valor !== null && typeof valor === 'object' && !(valor instanceof Timestamp)) {
+    Object.keys(valor).forEach((k) => validarEscribible(valor[k], `${ruta}.${k}`));
+  }
+}
+
+/* Doble en memoria de Firestore: transacciones con lecturas-antes-que-escrituras, como el real. */
+function crearDb(inicial = {}) {
+  const docs = new Map(Object.entries(inicial));
+  const db = {
+    docs,
+    transacciones: 0,
+    doc: (ruta) => ({ path: ruta }),
+    async runTransaction(fn) {
+      db.transacciones += 1;
+      const pendientes = new Map();
+      let escribio = false;
+      const tx = {
+        async get(ref) {
+          assert.ok(!escribio, 'lectura despues de una escritura dentro de la transaccion');
+          const dato = docs.get(ref.path);
+          return { exists: dato !== undefined, data: () => dato };
+        },
+        set(ref, datos) {
+          validarEscribible(datos, ref.path);
+          escribio = true;
+          pendientes.set(ref.path, datos);
+        },
+      };
+      const r = await fn(tx);
+      pendientes.forEach((v, k) => docs.set(k, v));
+      return r;
+    },
+  };
+  return db;
+}
+
+const AUTOR_OK = async (uid) => ({ nombre: `Nombre de ${uid}`, correo: `${uid}@crconsultorescolombia.com` });
+
+function base(db, extra = {}) {
+  return {
+    db,
+    rutaEstudio: RUTA,
+    eventId: 'ev-1',
+    antes: { ent: 'ACME', t_s: 100 },
+    despues: { ent: 'ACME', t_s: 150 },
+    updateTimeMs: EN_MS,
+    autorUid: 'uAna',
+    resolverAutor: AUTOR_OK,
+    ...extra,
+  };
+}
+
+test('escribe el evento y avanza la cabecera', async () => {
+  const db = crearDb();
+  const r = await registrarAuditoria(base(db));
+  assert.deepStrictEqual(r, { escritos: 1 });
+  const evento = db.docs.get(`${RUTA}/auditoria/ev-1`);
+  assert.ok(evento, 'falta el documento del evento');
+  assert.strictEqual(evento.seq, 1);
+  assert.strictEqual(evento.tipo, 'modificado');
+  assert.strictEqual(evento.enMs, EN_MS);
+  assert.ok(evento.en instanceof Timestamp);
+  assert.strictEqual(evento.en.toMillis(), EN_MS);
+  assert.strictEqual(evento.porUid, 'uAna');
+  assert.strictEqual(evento.porNombre, 'Nombre de uAna');
+  assert.strictEqual(evento.porCorreo, 'uAna@crconsultorescolombia.com');
+  assert.strictEqual(evento.atribucionIncierta, false);
+  assert.strictEqual(evento.hashPrevio, null);
+  assert.strictEqual(evento.hash, null);
+  assert.strictEqual(evento.cambios[0].campo, 't_s');
+  const cabeza = db.docs.get(`${RUTA}/auditoriaCabeza/actual`);
+  assert.strictEqual(cabeza.seq, 1);
+  assert.strictEqual(cabeza.hash, null);
+  assert.strictEqual(cabeza.updateTimeMs, EN_MS);
+  assert.deepStrictEqual(cabeza.estadoClave, extraerEstadoClave({ ent: 'ACME', t_s: 150 }));
+});
+
+test('un reintento con el mismo eventId no duplica ni avanza seq', async () => {
+  const db = crearDb();
+  await registrarAuditoria(base(db));
+  const r = await registrarAuditoria(base(db));
+  assert.deepStrictEqual(r, { escritos: 0 });
+  assert.strictEqual(db.docs.get(`${RUTA}/auditoriaCabeza/actual`).seq, 1);
+  assert.strictEqual([...db.docs.keys()].filter((k) => k.includes('/auditoria/')).length, 1);
+});
+
+test('un reintento tras un guardado que solo dejo un salto tampoco duplica', async () => {
+  /* Hay hueco pero el guardado no cambia nada propio: solo se escribe `<eventId>-salto`. */
+  const db = crearDb({
+    [`${RUTA}/auditoriaCabeza/actual`]: {
+      seq: 3, hash: null, estadoClave: extraerEstadoClave({ t_s: 80 }), updateTimeMs: 1,
+    },
+  });
+  const args = base(db, { antes: { t_s: 100 }, despues: { t_s: 100 } });
+  assert.deepStrictEqual(await registrarAuditoria(args), { escritos: 1 });
+  assert.ok(db.docs.get(`${RUTA}/auditoria/ev-1-salto`));
+  assert.deepStrictEqual(await registrarAuditoria(args), { escritos: 0 });
+  assert.strictEqual(db.docs.get(`${RUTA}/auditoriaCabeza/actual`).seq, 4);
+});
+
+test('si resolverAutor lanza, el evento se escribe con "Usuario desconocido"', async () => {
+  const db = crearDb();
+  const r = await registrarAuditoria(base(db, {
+    resolverAutor: async () => { throw new Error('auth/user-not-found'); },
+  }));
+  assert.deepStrictEqual(r, { escritos: 1 });
+  const evento = db.docs.get(`${RUTA}/auditoria/ev-1`);
+  assert.strictEqual(evento.porNombre, 'Usuario desconocido');
+  assert.strictEqual(evento.porCorreo, '');
+  assert.strictEqual(evento.porUid, 'uAna');
+});
+
+test('sin autorUid no se consulta al resolver, el autor es desconocido e incierto', async () => {
+  const db = crearDb();
+  let llamadas = 0;
+  await registrarAuditoria(base(db, {
+    autorUid: '',
+    resolverAutor: async () => { llamadas += 1; return { nombre: 'X', correo: 'x@y' }; },
+  }));
+  assert.strictEqual(llamadas, 0);
+  const evento = db.docs.get(`${RUTA}/auditoria/ev-1`);
+  assert.strictEqual(evento.porNombre, 'Usuario desconocido');
+  assert.strictEqual(evento.porUid, '');
+  assert.strictEqual(evento.atribucionIncierta, true);
+});
+
+test('si el guardado no cambia nada clave no se escribe nada', async () => {
+  const db = crearDb();
+  const r = await registrarAuditoria(base(db, {
+    antes: { ent: 'ACME', gastoIA: { total: 1 } },
+    despues: { ent: 'ACME', gastoIA: { total: 2 } },
+  }));
+  assert.deepStrictEqual(r, { escritos: 0 });
+  assert.strictEqual(db.docs.size, 0);
+});
+
+test('dos eventos con ids distintos reciben seq consecutivos', async () => {
+  const db = crearDb();
+  await registrarAuditoria(base(db, { eventId: 'ev-1' }));
+  await registrarAuditoria(base(db, {
+    eventId: 'ev-2', antes: { ent: 'ACME', t_s: 150 }, despues: { ent: 'ACME', t_s: 200 },
+  }));
+  assert.strictEqual(db.docs.get(`${RUTA}/auditoria/ev-1`).seq, 1);
+  assert.strictEqual(db.docs.get(`${RUTA}/auditoria/ev-2`).seq, 2);
+  assert.strictEqual(db.docs.get(`${RUTA}/auditoriaCabeza/actual`).seq, 2);
+});
+
+test('un hueco escribe el salto con id "<eventId>-salto" antes del evento normal', async () => {
+  const db = crearDb({
+    [`${RUTA}/auditoriaCabeza/actual`]: {
+      seq: 7, hash: null, estadoClave: extraerEstadoClave({ ent: 'ACME', t_s: 80 }), updateTimeMs: 1,
+    },
+  });
+  const r = await registrarAuditoria(base(db));
+  assert.deepStrictEqual(r, { escritos: 2 });
+  const salto = db.docs.get(`${RUTA}/auditoria/ev-1-salto`);
+  const normal = db.docs.get(`${RUTA}/auditoria/ev-1`);
+  assert.strictEqual(salto.tipo, 'salto');
+  assert.strictEqual(salto.seq, 8);
+  assert.strictEqual(salto.porUid, '');
+  assert.strictEqual(normal.seq, 9);
+  assert.strictEqual(db.docs.get(`${RUTA}/auditoriaCabeza/actual`).seq, 9);
+});
+
+test('antesDesconocido sin cabecera escribe solo la cabecera base, sin eventos', async () => {
+  const db = crearDb();
+  const r = await registrarAuditoria(base(db, { antes: null, antesDesconocido: true, autorIncierto: true }));
+  assert.deepStrictEqual(r, { escritos: 0 });
+  const cabeza = db.docs.get(`${RUTA}/auditoriaCabeza/actual`);
+  assert.strictEqual(cabeza.seq, 0);
+  assert.strictEqual(cabeza.updateTimeMs, EN_MS);
+  assert.deepStrictEqual(cabeza.estadoClave, extraerEstadoClave({ ent: 'ACME', t_s: 150 }));
+  assert.strictEqual([...db.docs.keys()].filter((k) => k.includes('/auditoria/')).length, 0);
+});
+
+test('autorIncierto marca el evento con atribucionIncierta', async () => {
+  const db = crearDb();
+  await registrarAuditoria(base(db, { autorIncierto: true }));
+  assert.strictEqual(db.docs.get(`${RUTA}/auditoria/ev-1`).atribucionIncierta, true);
+});
+
+/* ── manejarEventoAuditoria: extrae antes/despues del evento v2 ── */
+
+function snap(datosEstudio, { existe = true, actualizadoPor = 'uAna', updateMs = EN_MS } = {}) {
+  return {
+    exists: existe,
+    updateTime: existe ? Timestamp.fromMillis(updateMs) : undefined,
+    data: () => (existe ? { datos: datosEstudio, actualizadoPor } : undefined),
+  };
+}
+
+function evento(extra = {}) {
+  return {
+    id: 'ev-9',
+    params: { uid: 'uCreador', estudioId: 'est1' },
+    data: { before: snap({ ent: 'ACME', t_s: 100 }), after: snap({ ent: 'ACME', t_s: 150 }) },
+    ...extra,
+  };
+}
+
+test('manejarEvento: usa actualizadoPor (no el uid de la ruta) como autor y el id del evento', async () => {
+  const db = crearDb();
+  const consultados = [];
+  const r = await manejarEventoAuditoria(evento(), {
+    db,
+    resolverAutor: async (uid) => { consultados.push(uid); return { nombre: 'Ana', correo: 'ana@x' }; },
+  });
+  assert.deepStrictEqual(r, { escritos: 1 });
+  assert.deepStrictEqual(consultados, ['uAna']);
+  const e = db.docs.get('usuarios/uCreador/estudios/est1/auditoria/ev-9');
+  assert.strictEqual(e.porUid, 'uAna');
+  assert.strictEqual(e.atribucionIncierta, false);
+});
+
+test('manejarEvento: sin actualizadoPor el autor es desconocido e incierto y el resolver no corre', async () => {
+  const db = crearDb();
+  let llamadas = 0;
+  const ev = evento({ data: { before: snap({ t_s: 1 }), after: snap({ t_s: 2 }, { actualizadoPor: '' }) } });
+  await manejarEventoAuditoria(ev, {
+    db, resolverAutor: async () => { llamadas += 1; return { nombre: 'X', correo: '' }; },
+  });
+  assert.strictEqual(llamadas, 0);
+  const e = db.docs.get('usuarios/uCreador/estudios/est1/auditoria/ev-9');
+  assert.strictEqual(e.porNombre, 'Usuario desconocido');
+  assert.strictEqual(e.atribucionIncierta, true);
+});
+
+test('manejarEvento: un documento borrado (sin after) no hace nada', async () => {
+  const db = crearDb();
+  const ev = evento({ data: { before: snap({ t_s: 1 }), after: snap(null, { existe: false }) } });
+  const r = await manejarEventoAuditoria(ev, { db, resolverAutor: AUTOR_OK });
+  assert.deepStrictEqual(r, { escritos: 0 });
+  assert.strictEqual(db.docs.size, 0);
+});
+
+test('manejarEvento: una creacion (before inexistente) emite el evento creado', async () => {
+  const db = crearDb();
+  const ev = evento({ data: { before: snap(null, { existe: false }), after: snap({ ent: 'ACME' }) } });
+  const r = await manejarEventoAuditoria(ev, { db, resolverAutor: AUTOR_OK });
+  assert.deepStrictEqual(r, { escritos: 1 });
+  assert.strictEqual(db.docs.get('usuarios/uCreador/estudios/est1/auditoria/ev-9').tipo, 'creado');
+});
+
+test('manejarEvento: sin event.data (payload grande) lee el documento con Admin y marca la atribucion incierta', async () => {
+  const db = crearDb({
+    'usuarios/uCreador/estudios/est1/auditoriaCabeza/actual': {
+      seq: 2, hash: null, estadoClave: extraerEstadoClave({ ent: 'ACME', t_s: 100 }), updateTimeMs: 1,
+    },
+  });
+  const rutasLeidas = [];
+  const ev = evento({ data: undefined });
+  const r = await manejarEventoAuditoria(ev, {
+    db,
+    resolverAutor: AUTOR_OK,
+    leerDocumento: async (ruta) => { rutasLeidas.push(ruta); return snap({ ent: 'ACME', t_s: 150 }); },
+  });
+  assert.deepStrictEqual(rutasLeidas, ['usuarios/uCreador/estudios/est1']);
+  assert.deepStrictEqual(r, { escritos: 1 });
+  const e = db.docs.get('usuarios/uCreador/estudios/est1/auditoria/ev-9');
+  assert.strictEqual(e.atribucionIncierta, true);
+  assert.strictEqual(e.seq, 3);
+  assert.strictEqual(e.cambios[0].antes, 100);
+  assert.strictEqual(e.cambios[0].despues, 150);
+});
+
+test('manejarEvento: sin event.data y el documento ya no existe no hace nada', async () => {
+  const db = crearDb();
+  const r = await manejarEventoAuditoria(evento({ data: undefined }), {
+    db, resolverAutor: AUTOR_OK, leerDocumento: async () => snap(null, { existe: false }),
+  });
+  assert.deepStrictEqual(r, { escritos: 0 });
+  assert.strictEqual(db.docs.size, 0);
+});

@@ -34,9 +34,14 @@ function texto(v) {
    - cabeza:  cabecera actual de la auditoría (null si aún no existe).
    - autor:   quién guardó; `incierto` si no se pudo determinar con certeza.
    - enMs:    `updateTime` del guardado, en milisegundos.
+   - antesDesconocido: el disparador no pudo leer el `antes` (payload demasiado grande). Con
+     cabecera se compara `cabeza.estadoClave` → `despues` directo, sin salto (el hueco y el
+     cambio propio se funden en un único evento con `atribucionIncierta`). Sin cabecera no
+     hay nada contra qué comparar: no se emite evento y se devuelve la cabecera base (el único
+     caso con `cabezaNueva` no nula sin eventos).
    Devuelve `{ eventos, cabezaNueva }`. Sin nada que escribir: `eventos: []` y
    `cabezaNueva: null` (el disparador no toca la cabecera). */
-function planificarEventos({ antes, despues, cabeza, autor, enMs }) {
+function planificarEventos({ antes, despues, cabeza, autor, enMs, antesDesconocido }) {
   const quien = autor || {};
   const estadoDespues = extraerEstadoClave(despues);
   const eventos = [];
@@ -57,7 +62,16 @@ function planificarEventos({ antes, despues, cabeza, autor, enMs }) {
     };
   }
 
-  if (antes === null || antes === undefined) {
+  if (antesDesconocido === true) {
+    if (!cabeza || !cabeza.estadoClave) {
+      return {
+        eventos: [],
+        cabezaNueva: { seq: 0, hash: null, estadoClave: estadoDespues, updateTimeMs: enMs },
+      };
+    }
+    const diff = diferenciar(cabeza.estadoClave, estadoDespues);
+    if (hayDiferencias(diff)) eventos.push(nuevoEvento('modificado', diff, true, true));
+  } else if (antes === null || antes === undefined) {
     eventos.push(nuevoEvento('creado', { cambios: [], otrosCampos: [], truncado: false }, quien.incierto === true, true));
   } else {
     const estadoAntes = extraerEstadoClave(antes);

@@ -175,3 +175,49 @@ test('un salto sin cambio propio del guardado emite solo el salto y avanza la ca
   assert.strictEqual(cabezaNueva.seq, 4);
   assert.strictEqual(cabezaNueva.hash, 'h3');
 });
+
+test('antesDesconocido con cabecera: omite el salto y compara cabeza.estadoClave contra despues con atribucion incierta', () => {
+  /* El antes real no se conoce (payload demasiado grande): el hueco y el cambio propio se
+     funden en un solo evento normal, sin salto. */
+  const registrado = { ent: 'ACME', t_s: 80 };
+  const despues = { ent: 'ACME', t_s: 150 };
+  const cabeza = { seq: 7, hash: 'h7', estadoClave: extraerEstadoClave(registrado), updateTimeMs: 1 };
+  const { eventos, cabezaNueva } = planificarEventos({
+    antes: null, despues, cabeza, autor: AUTOR, enMs: EN_MS, antesDesconocido: true,
+  });
+  assert.strictEqual(eventos.length, 1);
+  const e = eventos[0];
+  assert.strictEqual(e.tipo, 'modificado');
+  assert.strictEqual(e.seq, 8);
+  assert.strictEqual(e.atribucionIncierta, true);
+  assert.strictEqual(e.porUid, 'u1');
+  assert.strictEqual(e.cambios.length, 1);
+  assert.strictEqual(e.cambios[0].antes, 80);
+  assert.strictEqual(e.cambios[0].despues, 150);
+  assert.strictEqual(eventos.filter((x) => x.tipo === 'salto').length, 0);
+  assert.strictEqual(cabezaNueva.seq, 8);
+  assert.deepStrictEqual(cabezaNueva.estadoClave, extraerEstadoClave(despues));
+  sinUndefined({ eventos, cabezaNueva });
+});
+
+test('antesDesconocido con cabecera y sin diferencias claves no emite nada', () => {
+  const datos = { ent: 'ACME', t_s: 100 };
+  const cabeza = { seq: 2, hash: 'h', estadoClave: extraerEstadoClave(datos), updateTimeMs: 1 };
+  const r = planificarEventos({
+    antes: null, despues: { ...datos }, cabeza, autor: AUTOR, enMs: EN_MS, antesDesconocido: true,
+  });
+  assert.deepStrictEqual(r.eventos, []);
+  assert.strictEqual(r.cabezaNueva, null);
+});
+
+test('antesDesconocido sin cabecera: no emite eventos y devuelve la cabecera base con el estado de despues', () => {
+  const despues = { ent: 'ACME', t_s: 150 };
+  const { eventos, cabezaNueva } = planificarEventos({
+    antes: null, despues, cabeza: null, autor: AUTOR, enMs: EN_MS, antesDesconocido: true,
+  });
+  assert.deepStrictEqual(eventos, []);
+  assert.deepStrictEqual(cabezaNueva, {
+    seq: 0, hash: null, estadoClave: extraerEstadoClave(despues), updateTimeMs: EN_MS,
+  });
+  sinUndefined({ eventos, cabezaNueva });
+});
