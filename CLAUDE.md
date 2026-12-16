@@ -122,6 +122,44 @@ Sin base de datos por defecto: `localStorage` directo, con `pt:study:<id>` para 
 detalle de cada estudio y `pt:study:index` para el índice. También hay respaldo en
 Firestore por usuario (`usuarios/{uid}/estudios/{id}`, ver `firestoreRepo.js`).
 
+### Trazabilidad del estudio
+
+Registro de auditoría de quién cambió qué en cada estudio (spec:
+`docs/superpowers/specs/2026-12-16-trazabilidad-estudio-design.md`). Vive en
+`functions/auditoriaRegistrar.js`, `auditoriaEstudio.js` (catálogo y diff puros),
+`auditoriaEventos.js` y `auditoriaHash.js`, exportado como `auditarCambiosEstudio` en
+`functions/index.js`; la vista es la pestaña "Trazabilidad"
+(`frontend/src/components/TrazabilidadEstudio.jsx`, `services/trazabilidad.js`,
+`leerAuditoria` en `firestoreRepo.js`). Solo lectura.
+
+- **Cómo funciona.** Un disparador sobre `usuarios/{uid}/estudios/{id}` corre en cada
+  autoguardado, compara una instantánea compacta de los campos clave (`estadoClave`, en
+  `auditoriaCabeza/actual`) y escribe eventos append-only en `.../auditoria/{eventoId}` con
+  cadena SHA-256. `seq` es el orden autoritativo. Si el estado previo no coincide con el
+  registrado se escribe un evento `salto` (autor indeterminado); si el payload del disparador
+  viene truncado por tamaño, se lee el documento y se marca `antesDesconocido`/atribución incierta.
+- **Se audita:** identidad del contribuyente y de la vinculada (`ent`, `nit`, `anio`, `ciiu`,
+  `vinc*`…), operaciones y préstamos, rubros de EEFF (`t_s` y todo `t_*`, `segmento*`, `useadj`,
+  `prime`, `pli`), comparables (altas/bajas/cambios), `cmode`, `criteriosScreening`,
+  `motorConfig`, y estado (`etapaMaxima`, `estado`, `finalizado`). Los campos fuera del
+  catálogo no se detallan, pero su nombre queda en `otrosCampos`.
+- **NO se audita:** narrativa de la Sección III (`narrativaMacroPorEstudio`), colecciones
+  `comparablesHistoricas`, `eeffComparables`, `clientes` y `estudiosIndice`, anexos en
+  IndexedDB, cribado/curación en Storage, ni el ruido (`gastoIA`, `iaMatch`, `universo`,
+  `eeffImages`).
+- **Reglas.** `firestore.rules` exige `actualizadoPor == request.auth.uid` en crear/actualizar
+  `estudios`: toda escritura nueva del cliente debe pasar por `docEstudio`/`rastroPropio`.
+  `auditoria` y `auditoriaCabeza` no se escriben desde el cliente. Las reglas solo atan a
+  clientes: un script con Admin SDK las salta y el registro lo atribuiría al último editor, así
+  que debe fijar `actualizadoPor: 'script:<nombre>'`. Hoy ningún script escribe esa ruta.
+- **Límites de la cadena.** Es evidencia de alteración, no a prueba de alteración: no detecta
+  el borrado de los eventos más recientes ni un recálculo completo hecho por un administrador
+  (la cabecera no es legible desde el cliente). Mitigación futura: un callable que lea la
+  cabecera y/o HMAC con clave en Secret Manager.
+- **Despliegue.** `firebase deploy --only firestore:rules,functions:auditarCambiosEstudio,hosting`
+  (primero `-P pruebas`). Es el primer disparador de Firestore del proyecto: el primer despliegue
+  puede fallar una vez por permisos de Eventarc; reintentar tras unos minutos.
+
 ### Respuestas de IA
 
 Los modelos devuelven JSON envuelto en prosa o markdown con frecuencia. `comparablesEngine.js`
