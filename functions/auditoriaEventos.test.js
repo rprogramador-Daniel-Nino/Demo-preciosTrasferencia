@@ -221,3 +221,44 @@ test('antesDesconocido sin cabecera: no emite eventos y devuelve la cabecera bas
   });
   sinUndefined({ eventos, cabezaNueva });
 });
+
+test('evento superado: enMs anterior a la cabecera no emite nada ni retrocede la cabecera', () => {
+  const antes = { ent: 'ACME', t_s: 100 };
+  const despues = { ent: 'ACME', t_s: 150 };
+  const cabeza = { seq: 4, hash: 'h', estadoClave: extraerEstadoClave({ ent: 'ACME', t_s: 900 }), updateTimeMs: EN_MS + 5000 };
+  const r = planificarEventos({ antes, despues, cabeza, autor: AUTOR, enMs: EN_MS });
+  assert.deepStrictEqual(r, { eventos: [], cabezaNueva: null });
+  const r2 = planificarEventos({ antes: null, despues, cabeza, autor: AUTOR, enMs: EN_MS, antesDesconocido: true });
+  assert.deepStrictEqual(r2, { eventos: [], cabezaNueva: null });
+});
+
+test('evento superado: enMs igual al de la cabecera no emite (reentrega)', () => {
+  const antes = { ent: 'ACME', t_s: 100 };
+  const despues = { ent: 'ACME', t_s: 150 };
+  const cabeza = { seq: 4, hash: 'h', estadoClave: extraerEstadoClave(despues), updateTimeMs: EN_MS };
+  const r = planificarEventos({ antes, despues, cabeza, autor: AUTOR, enMs: EN_MS });
+  assert.deepStrictEqual(r, { eventos: [], cabezaNueva: null });
+});
+
+test('entrega invertida: N+1 antes que N produce salto + normal y luego N no produce nada', () => {
+  const sN1 = { ent: 'ACME', t_s: 100 }; /* estado antes de N */
+  const sN = { ent: 'ACME', t_s: 150 }; /* despues de N, antes de N+1 */
+  const sN2 = { ent: 'ACME', t_s: 200 }; /* despues de N+1 */
+  const cabeza0 = { seq: 3, hash: null, estadoClave: extraerEstadoClave(sN1), updateTimeMs: EN_MS - 1000 };
+  const rN1 = planificarEventos({ antes: sN, despues: sN2, cabeza: cabeza0, autor: AUTOR, enMs: EN_MS + 1000 });
+  assert.deepStrictEqual(rN1.eventos.map((e) => e.tipo), ['salto', 'modificado']);
+  assert.strictEqual(rN1.cabezaNueva.updateTimeMs, EN_MS + 1000);
+  const rN = planificarEventos({ antes: sN1, despues: sN, cabeza: rN1.cabezaNueva, autor: AUTOR, enMs: EN_MS });
+  assert.deepStrictEqual(rN, { eventos: [], cabezaNueva: null });
+});
+
+test('antesDesconocido con cabecera sin estadoClave conserva seq y hash en la linea base', () => {
+  const despues = { ent: 'ACME', t_s: 150 };
+  const { eventos, cabezaNueva } = planificarEventos({
+    antes: null, despues, cabeza: { seq: 6, hash: 'h6', updateTimeMs: 1 }, autor: AUTOR, enMs: EN_MS, antesDesconocido: true,
+  });
+  assert.deepStrictEqual(eventos, []);
+  assert.deepStrictEqual(cabezaNueva, {
+    seq: 6, hash: 'h6', estadoClave: extraerEstadoClave(despues), updateTimeMs: EN_MS,
+  });
+});

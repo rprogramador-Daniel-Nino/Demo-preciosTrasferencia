@@ -37,6 +37,9 @@ async function resolverDatosAutor(uid, resolverAutor) {
     const nombre = cadena(r && r.nombre).trim();
     return { nombre: nombre || AUTOR_DESCONOCIDO.nombre, correo: cadena(r && r.correo) };
   } catch (err) {
+    /* Sin este rastro, una caída transitoria de Auth dejaría "Usuario desconocido" sin
+       explicación en los logs. Solo el uid y el código del error, nada más personal. */
+    console.warn(`auditoria: no se pudo resolver al autor (uid ${uid}): ${(err && err.code) || 'error'}`);
     return { ...AUTOR_DESCONOCIDO };
   }
 }

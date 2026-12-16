@@ -127,6 +127,24 @@ test('si resolverAutor lanza, el evento se escribe con "Usuario desconocido"', a
   assert.strictEqual(evento.porUid, 'uAna');
 });
 
+test('si resolverAutor lanza, se deja un console.warn en espanol con el uid y sin datos personales', async () => {
+  const db = crearDb();
+  const avisos = [];
+  const original = console.warn;
+  console.warn = (...args) => avisos.push(args.join(' '));
+  try {
+    await registrarAuditoria(base(db, {
+      resolverAutor: async () => { const e = new Error('detalle'); e.code = 'auth/internal-error'; throw e; },
+    }));
+  } finally {
+    console.warn = original;
+  }
+  assert.strictEqual(avisos.length, 1);
+  assert.match(avisos[0], /no se pudo resolver al autor/);
+  assert.match(avisos[0], /uAna/);
+  assert.match(avisos[0], /auth\/internal-error/);
+});
+
 test('sin autorUid no se consulta al resolver, el autor es desconocido e incierto', async () => {
   const db = crearDb();
   let llamadas = 0;
@@ -155,7 +173,7 @@ test('dos eventos con ids distintos reciben seq consecutivos', async () => {
   const db = crearDb();
   await registrarAuditoria(base(db, { eventId: 'ev-1' }));
   await registrarAuditoria(base(db, {
-    eventId: 'ev-2', antes: { ent: 'ACME', t_s: 150 }, despues: { ent: 'ACME', t_s: 200 },
+    eventId: 'ev-2', antes: { ent: 'ACME', t_s: 150 }, despues: { ent: 'ACME', t_s: 200 }, updateTimeMs: EN_MS + 1000,
   }));
   assert.strictEqual(db.docs.get(`${RUTA}/auditoria/ev-1`).seq, 1);
   assert.strictEqual(db.docs.get(`${RUTA}/auditoria/ev-2`).seq, 2);

@@ -39,9 +39,16 @@ function texto(v) {
      cambio propio se funden en un único evento con `atribucionIncierta`). Sin cabecera no
      hay nada contra qué comparar: no se emite evento y se devuelve la cabecera base (el único
      caso con `cabezaNueva` no nula sin eventos).
+   - Evento superado: si hay cabecera y `enMs <= cabeza.updateTimeMs`, este guardado ya lo
+     cubrió uno posterior (entrega fuera de orden) o es una reentrega: no se emite nada ni se
+     retrocede la cabecera, también con `antesDesconocido`. Sin esto, un evento tardío
+     compararía su `antes` (más viejo) contra la cabecera (más nueva) y fabricaría un salto falso.
    Devuelve `{ eventos, cabezaNueva }`. Sin nada que escribir: `eventos: []` y
    `cabezaNueva: null` (el disparador no toca la cabecera). */
 function planificarEventos({ antes, despues, cabeza, autor, enMs, antesDesconocido }) {
+  if (cabeza && Number.isFinite(cabeza.updateTimeMs) && enMs <= cabeza.updateTimeMs) {
+    return { eventos: [], cabezaNueva: null };
+  }
   const quien = autor || {};
   const estadoDespues = extraerEstadoClave(despues);
   const eventos = [];
@@ -64,9 +71,16 @@ function planificarEventos({ antes, despues, cabeza, autor, enMs, antesDesconoci
 
   if (antesDesconocido === true) {
     if (!cabeza || !cabeza.estadoClave) {
+      /* Línea base: conserva seq y hash de una cabecera existente (sin estadoClave) en vez de
+         reiniciarlos. */
       return {
         eventos: [],
-        cabezaNueva: { seq: 0, hash: null, estadoClave: estadoDespues, updateTimeMs: enMs },
+        cabezaNueva: {
+          seq: cabeza && Number.isFinite(cabeza.seq) ? cabeza.seq : 0,
+          hash: cabeza && cabeza.hash !== undefined ? cabeza.hash : null,
+          estadoClave: estadoDespues,
+          updateTimeMs: enMs,
+        },
       };
     }
     const diff = diferenciar(cabeza.estadoClave, estadoDespues);
