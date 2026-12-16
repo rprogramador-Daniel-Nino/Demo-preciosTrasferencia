@@ -184,6 +184,29 @@ limitación que el propio archivo documentaba desde entonces. Corregido: las tre
 pasan de `esDueno(uid)` a `esMiembro()`, desplegado a `pruebas` y producción
 (commit `45d1a90`).
 
+## 2026-12-16: estudiosDelCliente y fin del auto-regen de III (commit `3c99ef7`)
+
+Dos pendientes más cerrados el mismo día, tras probar en vivo la bandeja global:
+
+- **`estudiosDelCliente`** generalizada a `collectionGroup` (mismo patrón que
+  `listarEstudiosGlobal`): el botón "abrir" de `Clientes.jsx` ya ve y abre estudios de
+  cualquier compañero, con la etiqueta "de Fulano" igual que en la bandeja global.
+  Nuevo índice collection-group `clienteNit`+`anio`, desplegado y confirmado `READY`
+  antes de publicar el código.
+- **El bug real de "se volvió a hacer el análisis"**: confirmado con datos reales de
+  producción, no era un reintento infinito sino dos mecanismos de regeneración
+  automática DISTINTOS que SÍ disparaban una llamada de IA con solo abrir un estudio
+  que ya tenía contenido: (a) la narrativa macro (III.A/III.B) se rehacía cada vez que
+  el cron mensual refrescaba `analisisMercado/actual` (confirmado: actualizado el
+  2026-12-10, y varios estudios ya traían el caché igualado a esa fecha — prueba de que
+  SÍ se habían regenerado solos tras abrir el estudio); (b) el sector (III.C) se rehacía
+  una vez por corrida incompleta —anterior al 2026-08-13— (confirmado: una corrida se
+  completó sola el 2026-12-15). A pedido explícito del usuario, las dos rutas dejan de
+  regenerar automáticamente salvo que NUNCA haya habido nada guardado; si ya existe algo
+  (completo, incompleto o desactualizado), se muestra tal cual y la regeneración paga
+  queda solo a mano: "Actualizar información" (narrativa macro) y "Regenerar III.C"
+  (sector).
+
 ## Pendientes reales, de mayor a menor urgencia
 
 1. **Step 7.5** — **parcialmente resuelto 2026-12-15.** Los secretos
@@ -220,8 +243,7 @@ pasan de `esDueno(uid)` a `esMiembro()`, desplegado a `pruebas` y producción
    tras un `firebase deploy` completo en cada uno. **Sigue pendiente, igual que el
    resto de la UI nueva**: la verificación visual en navegador (sin uno disponible en
    esta sesión).
-4. **`estudiosDelCliente`** sigue sin ver estudios de compañeros (afecta "abrir" en
-   `Clientes.jsx` sobre un estudio ajeno).
+4. ~~**`estudiosDelCliente`**~~ — resuelto 2026-12-16, ver nota arriba.
 5. ~~**Dos estudios duplicados de END GAME**~~ — decisión tomada 2026-12-15: se
    dejan como están, sin borrar. No estorban mientras no se liste todo lo histórico.
 6. **7 empresas en `estudiosIndiceConflictos`** — revisadas 2026-12-15 comparando
