@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { RefreshCw, TriangleAlert, History, ShieldQuestion } from 'lucide-react';
 import { leerAuditoria } from '../services/firestoreRepo';
 import {
-  aFilas, agruparFilas, resumenPorPersona, filtrarFilas, formatearValor, formatearAntesDespues,
+  aFilas, agruparFilas, resumenPorPersona, filtrarFilas, formatearValor, formatearAntesDespues, volvioAlOriginal,
 } from '../services/trazabilidad';
 
 /* Trazabilidad del estudio: quién cambió qué y cuándo, a partir del registro que escribe el
@@ -80,7 +80,7 @@ function DetalleFila({ fila }) {
       </div>
     );
   }
-  const neto = formatearValor(fila.antes, fila.campo) === formatearValor(fila.despues, fila.campo);
+  const neto = volvioAlOriginal(fila);
   return (
     <div>
       <Flecha antes={fila.antes} despues={fila.despues} campo={fila.campo} />

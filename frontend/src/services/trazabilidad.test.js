@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import {
-  aFilas, agruparFilas, resumenPorPersona, filtrarFilas, formatearValor, formatearAntesDespues,
+  aFilas, agruparFilas, resumenPorPersona, filtrarFilas, formatearValor, formatearAntesDespues, volvioAlOriginal, valoresIguales,
 } from './trazabilidad.js';
 
 const MIN = 60 * 1000;
@@ -176,4 +176,31 @@ test('formatearAntesDespues: una bandera que se enciende (null → true) se lee 
   assert.deepStrictEqual(formatearAntesDespues(true, null, 'useadj'), { antes: 'Sí', despues: 'No' });
   assert.deepStrictEqual(formatearAntesDespues(null, 5, 't_s'), { antes: '—', despues: '5' });
   assert.deepStrictEqual(formatearAntesDespues('a', null, 'ent'), { antes: 'a', despues: '—' });
+});
+
+test('formatearValor no redondea los números que no son moneda: muestra la precisión natural con coma', () => {
+  assert.strictEqual(formatearValor(7.375, 'prime'), '7,375');
+  assert.strictEqual(formatearValor(0.041, 'prime'), '0,041');
+  assert.strictEqual(formatearValor(0.044, 'prime'), '0,044');
+  assert.notStrictEqual(formatearValor(0.041, 'prime'), formatearValor(0.044, 'prime'));
+  assert.strictEqual(formatearValor(7.37, 'prime'), '7,37');
+  assert.strictEqual(formatearValor(-0.5, 'pli'), '-0,5');
+  assert.strictEqual(formatearValor(2025, 'anio'), '2025');
+  assert.strictEqual(formatearValor(1e-7, 'prime'), '0,0000001');
+  /* La moneda conserva su formato. */
+  assert.strictEqual(formatearValor(1234567.891, 't_s'), '1.234.567,89');
+  assert.strictEqual(formatearValor(12400000000, 't_s'), '12.400.000.000');
+});
+
+test('volvioAlOriginal compara valores crudos: dos distintos que se verían iguales no cuentan', () => {
+  const fila = (antes, despues, repeticiones = 3) => ({ antes, despues, repeticiones, campo: 'prime' });
+  assert.strictEqual(volvioAlOriginal(fila(0.041, 0.044)), false, 'se muestran distintos y lo son');
+  assert.strictEqual(volvioAlOriginal(fila(7.374, 7.375)), false);
+  assert.strictEqual(volvioAlOriginal(fila(100, 100)), true);
+  assert.strictEqual(volvioAlOriginal(fila(null, undefined)), true);
+  assert.strictEqual(volvioAlOriginal(fila(0, null)), false, '0 no es ausente');
+  assert.strictEqual(volvioAlOriginal(fila(100, 100, 1)), false, 'sin edición unida no hay "volvió"');
+  assert.strictEqual(volvioAlOriginal(fila({ a: [1, 2] }, { a: [1, 2] })), true);
+  assert.strictEqual(volvioAlOriginal(fila({ a: [1, 2] }, { a: [1, 3] })), false);
+  assert.strictEqual(valoresIguales('1', 1), false);
 });

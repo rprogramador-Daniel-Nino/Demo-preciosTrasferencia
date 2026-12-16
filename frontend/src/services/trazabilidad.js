@@ -155,9 +155,18 @@ export function filtrarFilas(filas, { porUid, grupo, campo } = {}) {
 const CAMPOS_MONEDA = new Set(['monto_operacion', 'monto', 'seg_excluido', 's', 'c', 'op']);
 const esMoneda = (campo) => typeof campo === 'string' && (campo.startsWith('t_') || CAMPOS_MONEDA.has(campo));
 
+/* La moneda se muestra con 2 decimales como mucho; cualquier otro número (una tasa, un
+   porcentaje) con su precisión natural: redondearlo mostraría un valor distinto del guardado
+   —`0,041 → 0,044` se leería `0,04 → 0,04`—, que en una vista de auditoría es inadmisible. */
+function decimalesNaturales(abs) {
+  const crudo = String(abs);
+  if (!/e/i.test(crudo)) return crudo;
+  return abs.toFixed(20).replace(/0+$/, '').replace(/\.$/, '');
+}
+
 function numeroEsCo(n, conMiles) {
   if (!Number.isFinite(n) || Math.abs(n) >= 1e21) return String(n);
-  const [ent, dec = ''] = Math.abs(n).toFixed(2).split('.');
+  const [ent, dec = ''] = (conMiles ? Math.abs(n).toFixed(2) : decimalesNaturales(Math.abs(n))).split('.');
   const decimales = dec.replace(/0+$/, '');
   const entero = conMiles ? ent.replace(/\B(?=(\d{3})+(?!\d))/g, '.') : ent;
   const signo = n < 0 && (Number(ent) !== 0 || decimales) ? '-' : '';
@@ -174,6 +183,24 @@ export function formatearValor(valor, campo) {
   if (typeof valor === 'number') return numeroEsCo(valor, esMoneda(campo));
   if (typeof valor === 'string') return valor;
   try { return JSON.stringify(valor); } catch { return String(valor); }
+}
+
+/** Igualdad profunda de valores CRUDOS (nunca de cadenas formateadas): `null` y `undefined`
+ *  son lo mismo (ausente); números, textos, booleanos, listas y objetos se comparan por valor. */
+export function valoresIguales(a, b) {
+  const ausente = (v) => v === null || v === undefined;
+  if (ausente(a) || ausente(b)) return ausente(a) && ausente(b);
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && valoresIguales(a[k], b[k]));
+}
+
+/** ¿Una fila unida (`repeticiones > 1`) terminó donde empezó? Sobre los valores crudos. */
+export function volvioAlOriginal(fila) {
+  return !!fila && fila.repeticiones > 1 && valoresIguales(fila.antes, fila.despues);
 }
 
 /**
