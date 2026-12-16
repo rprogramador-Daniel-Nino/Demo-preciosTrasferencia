@@ -229,6 +229,12 @@ try {
   comprobar('los otros campos se listan', /otros campos modificados: embudoSeleccion/.test(htmlTraza));
   comprobar('el estudio creado', /Estudio creado/.test(htmlTraza));
   comprobar('resumen por persona: Ana 7 cambios, Luis 1', /Ana R\. · 7 cambios/.test(htmlTraza) && /Luis P\. · 1 cambio/.test(htmlTraza));
+  const htmlSinMas = limpio(renderToStaticMarkup(React.createElement(TrazabilidadContenido, { eventos: eventosTraza, hayMas: false })));
+  comprobar('con más páginas, el resumen por persona y el aviso de saltos dicen «entre los 8 eventos cargados»',
+    /Quién ha tocado este estudio\s*\(entre los 8 eventos cargados\)/.test(htmlTraza)
+    && /no se pudo atribuirlos a nadie\s*\(entre los 8 eventos cargados\)\./.test(htmlTraza));
+  comprobar('sin más páginas no hay etiqueta de conteo parcial',
+    !/\(entre los \d+ eventos cargados\)/.test(htmlSinMas) && /Quién ha tocado este estudio/.test(htmlSinMas));
   comprobar('hay «Ver más» y «Actualizar»', /Ver más/.test(htmlTraza) && /Actualizar/.test(htmlTraza));
   comprobar('sin cargar ni error no hay avisos de carga', !/Cargando la trazabilidad/.test(htmlTraza));
   comprobar('es de solo lectura: sin campos de texto ni botón de guardar',

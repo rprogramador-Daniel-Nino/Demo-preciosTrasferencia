@@ -275,6 +275,8 @@ export function TrazabilidadContenido({
 
   const integridad = useIntegridad(eventos, hayMas);
   const hayEventos = (eventos || []).length > 0;
+  /* Con más páginas por traer, los conteos de arriba son de lo cargado y no del estudio entero. */
+  const parcial = hayMas ? ` (entre los ${(eventos || []).length} eventos cargados)` : '';
   const hayFiltros = !!(filtros.porUid || filtros.grupo || filtros.campo);
 
   return (
@@ -313,14 +315,16 @@ export function TrazabilidadContenido({
           <TriangleAlert className="w-4 h-4 shrink-0" />
           <span>
             Hay {saltos} {saltos === 1 ? 'cambio detectado' : 'cambios detectados'} sin autor identificado: ocurrieron entre dos registros
-            y no se pudo atribuirlos a nadie.
+            y no se pudo atribuirlos a nadie{parcial}.
           </span>
         </div>
       )}
 
       {personas.length > 0 && (
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">Quién ha tocado este estudio</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5">
+            Quién ha tocado este estudio{hayMas && <span className="normal-case font-normal tracking-normal">{parcial}</span>}
+          </div>
           <div className="flex flex-wrap gap-2">
             {personas.map((p) => (
               <span key={p.porUid} className="text-xs px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
