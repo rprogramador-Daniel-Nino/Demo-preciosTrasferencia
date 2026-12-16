@@ -145,7 +145,7 @@ test('comparables: altas y bajas por nameKey (o nombre normalizado si no hay nam
   assert.deepStrictEqual(c.bajas, ['Gamma Ltd']);
   const mods = c.modificadas.map((m) => `${m.id}|${m.subcampo}|${m.antes}|${m.despues}`).sort();
   assert.deepStrictEqual(mods, [
-    'Alfa Incorporated|amb|false|true',
+    'Alfa Incorporated|amb|null|true',
     'Alfa Incorporated|s|100|110',
     'BETA, corp|c|150|160',
     'BETA, corp|op|0.2|0.25',
@@ -343,6 +343,88 @@ test('los campos de estado se registran con su grupo', () => {
   );
   assert.deepStrictEqual(cambios.map((c) => [c.campo, c.grupo, c.antes, c.despues]), [
     ['etapaMaxima', 'Estado del estudio', 3, 4],
-    ['finalizado', 'Estado del estudio', false, true],
+    ['finalizado', 'Estado del estudio', null, true],
   ]);
+});
+
+test("los ceros a la izquierda cuentan: '0111' y '111' son distintos; ' 7.37 ' y 7.37 no", () => {
+  /* NIT, CIIU e identificaciones son códigos: el cero inicial es parte del dato. */
+  const ciiu = comparar({ ciiu: '0111' }, { ciiu: '111' }).cambios;
+  assert.strictEqual(ciiu.length, 1);
+  assert.strictEqual(ciiu[0].antes, '0111');
+  assert.strictEqual(ciiu[0].despues, '111');
+  assert.strictEqual(comparar({ nit: '0900123' }, { nit: 900123 }).cambios.length, 1);
+  assert.strictEqual(comparar({ vinc_id: '-007' }, { vinc_id: '-7' }).cambios.length, 1);
+  assert.strictEqual(comparar({ ciiu: '0111' }, { ciiu: ' 0111 ' }).cambios.length, 0);
+  /* '0.x' sigue siendo una cantidad, y el cero solo también. */
+  assert.deepStrictEqual(comparar({ t_s: '0.50' }, { t_s: 0.5 }).cambios, []);
+  assert.deepStrictEqual(comparar({ t_s: '0' }, { t_s: 0 }).cambios, []);
+  /* Los espacios alrededor de un número no son un cambio. */
+  assert.deepStrictEqual(comparar({ t_s: ' 7.37 ' }, { t_s: 7.37 }).cambios, []);
+  assert.deepStrictEqual(comparar({ t_s: 7.37 }, { t_s: ' 7.37 ' }).cambios, []);
+});
+
+test('false equivale a ausente: finalizado ausente -> false no es un cambio; false -> true sí', () => {
+  assert.deepStrictEqual(comparar({}, { finalizado: false }).cambios, []);
+  assert.deepStrictEqual(comparar({ finalizado: false }, {}).cambios, []);
+  assert.deepStrictEqual(comparar({ finalizado: null }, { finalizado: false }).cambios, []);
+  const enciende = comparar({ finalizado: false }, { finalizado: true }).cambios;
+  assert.strictEqual(enciende.length, 1);
+  assert.strictEqual(enciende[0].antes, null);
+  assert.strictEqual(enciende[0].despues, true);
+  const apaga = comparar({ finalizado: true }, { finalizado: false }).cambios;
+  assert.strictEqual(apaga.length, 1);
+  assert.strictEqual(apaga[0].antes, true);
+  assert.strictEqual(apaga[0].despues, null);
+  /* Cualquier escalar, incluido uno dentro de un objeto. */
+  assert.deepStrictEqual(comparar({ useadj: false }, { useadj: undefined }).cambios, []);
+  assert.deepStrictEqual(comparar({ motorConfig: { a: false } }, { motorConfig: {} }).cambios, []);
+  /* `amb` en una comparable: ausente y false son lo mismo; false -> true es una modificada. */
+  const base = { name: 'A', nameKey: 'A', op: 1, s: 1, c: 1 };
+  assert.deepStrictEqual(
+    comparar({ comparables: [{ ...base }] }, { comparables: [{ ...base, amb: false }] }).cambios,
+    [],
+  );
+  const mod = comparar(
+    { comparables: [{ ...base, amb: false }] },
+    { comparables: [{ ...base, amb: true }] },
+  ).cambios[0];
+  assert.deepStrictEqual(mod.modificadas, [{ id: 'A', subcampo: 'amb', antes: null, despues: true }]);
+});
+
+test('los nombres y etiquetas que vienen de entrada del usuario se acotan a 200', () => {
+  const larga = 'E'.repeat(300);
+  const r = comparar(
+    { criteriosScreening: [{ conector: 'Y', etiqueta: larga, valor: 'a' }], [`campo_${larga}`]: 1 },
+    { criteriosScreening: [{ conector: 'Y', etiqueta: larga, valor: 'b' }], [`campo_${larga}`]: 2 },
+  );
+  assert.strictEqual(r.cambios.length, 1);
+  assert.ok(r.cambios[0].campo.length <= TOPE_CADENA);
+  assert.ok(r.cambios[0].etiqueta.length <= TOPE_CADENA);
+  assert.ok(r.cambios[0].campo.startsWith('criteriosScreening.EEE'));
+  assert.strictEqual(r.otrosCampos.length, 1);
+  assert.ok(r.otrosCampos[0].length <= TOPE_CADENA);
+  /* Una clave larga del motor también. */
+  const m = comparar({ motorConfig: { [larga]: 1 } }, { motorConfig: { [larga]: 2 } }).cambios[0];
+  assert.ok(m.campo.length <= TOPE_CADENA && m.etiqueta.length <= TOPE_CADENA);
+});
+
+test('otrosCampos se limita a 50 nombres y marca truncado', () => {
+  const antes = {};
+  const despues = {};
+  for (let i = 0; i < 60; i += 1) {
+    antes[`extra${String(i).padStart(2, '0')}`] = 1;
+    despues[`extra${String(i).padStart(2, '0')}`] = 2;
+  }
+  const r = comparar(antes, despues);
+  assert.strictEqual(r.otrosCampos.length, TOPE_CAMBIOS);
+  assert.strictEqual(r.truncado, true);
+  assert.deepStrictEqual(r.cambios, []);
+  /* Exactamente 50 no es truncado. */
+  const justo = {};
+  const justoD = {};
+  for (let i = 0; i < 50; i += 1) { justo[`x${i}`] = 1; justoD[`x${i}`] = 2; }
+  const j = comparar(justo, justoD);
+  assert.strictEqual(j.otrosCampos.length, 50);
+  assert.strictEqual(j.truncado, false);
 });

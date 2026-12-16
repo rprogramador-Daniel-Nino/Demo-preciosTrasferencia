@@ -145,9 +145,11 @@ function buscarEntrada(campo) {
   const padre = CATALOGO.find((e) => e.campo
     && (e.tipo === 'objeto' || e.tipo === 'criterios')
     && campo.startsWith(`${e.campo}.`));
-  if (padre) return { entrada: padre, etiqueta: `${padre.etiqueta}: ${campo.slice(padre.campo.length + 1)}` };
+  if (padre) {
+    return { entrada: padre, etiqueta: acotarTexto(`${padre.etiqueta}: ${campo.slice(padre.campo.length + 1)}`) };
+  }
   const patron = CATALOGO.find((e) => e.test && e.test.test(campo));
-  if (patron) return { entrada: patron, etiqueta: patron.etiquetaDe ? patron.etiquetaDe(campo) : campo };
+  if (patron) return { entrada: patron, etiqueta: acotarTexto(patron.etiquetaDe ? patron.etiquetaDe(campo) : campo) };
   return null;
 }
 
@@ -155,18 +157,24 @@ function buscarEntrada(campo) {
 
 const PATRON_NUMERICO = /^-?\d+(\.\d+)?$/;
 
-/* Forma comparable de un valor simple: `''`, null, undefined y NaN son lo mismo (null);
-   un texto numérico es el número (`'7.37'` y 7.37 no son un cambio); un texto se compara
-   sin espacios en los extremos. Un entero demasiado grande para un número seguro se queda
-   como texto para no perder dígitos (un NIT largo). */
+/* Un texto numérico con cero inicial que no sea `0.x` (`'0111'`, `'-007'`) es un código, no
+   una cantidad: NIT, CIIU, identificaciones. `'0111'` y `'111'` NO son lo mismo. */
+const PATRON_CERO_INICIAL = /^-?0\d/;
+
+/* Forma comparable de un valor simple: `''`, null, undefined, NaN y `false` son lo mismo
+   (null: una bandera apagada equivale a una ausente, así que `finalizado` pasando de ausente a
+   false no es un cambio, pero false → true sí); un texto numérico es el número (`'7.37'`,
+   `' 7.37 '` y 7.37 no son un cambio); un texto se compara sin espacios en los extremos.
+   Un entero demasiado grande para un número seguro, o un texto con cero inicial, se queda
+   como texto para no perder dígitos (un NIT largo) ni ceros (un CIIU). */
 function normalizarPrimitivo(v) {
   if (v === undefined || v === null) return null;
-  if (typeof v === 'boolean') return v;
+  if (typeof v === 'boolean') return v ? true : null;
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   if (typeof v === 'string') {
     const t = v.trim();
     if (t === '') return null;
-    if (PATRON_NUMERICO.test(t)) {
+    if (PATRON_NUMERICO.test(t) && !PATRON_CERO_INICIAL.test(t)) {
       const n = Number(t);
       if (Number.isFinite(n) && (!Number.isInteger(n) || Number.isSafeInteger(n))) return n;
     }
@@ -211,6 +219,11 @@ function registrable(v) {
   try { json = JSON.stringify(v); } catch (e) { json = null; }
   if (typeof json !== 'string') return null;
   return json.length > TOPE_CADENA ? json.slice(0, TOPE_CADENA) : json;
+}
+
+function acotarTexto(t) {
+  const texto = String(t);
+  return texto.length > TOPE_CADENA ? texto.slice(0, TOPE_CADENA) : texto;
 }
 
 function esPrimitivo(v) {
@@ -265,7 +278,9 @@ function compactarFilas(lista) {
 
 /* Agrega al mapa de campos una entrada ya resuelta. `valor` undefined = opaco (solo huella). */
 function agregar(campos, campo, valor, huellaDe) {
-  campos[campo] = { valor, huella: huella(huellaDe) };
+  /* El nombre del campo puede venir de entrada del usuario (la etiqueta de un criterio, una
+     clave de configuración): se acota como toda cadena que se registra. */
+  campos[acotarTexto(campo)] = { valor, huella: huella(huellaDe) };
 }
 
 function extraerFilas(campos, campo, lista) {
@@ -494,7 +509,12 @@ function diferenciar(antes, despues) {
     resultado = cambios.slice(0, TOPE_CAMBIOS);
     truncado = true;
   }
-  return { cambios: resultado, otrosCampos: [...otros].sort(), truncado };
+  let otrosCampos = [...otros].sort();
+  if (otrosCampos.length > TOPE_CAMBIOS) {
+    otrosCampos = otrosCampos.slice(0, TOPE_CAMBIOS);
+    truncado = true;
+  }
+  return { cambios: resultado, otrosCampos, truncado };
 }
 
 module.exports = {
