@@ -30,7 +30,7 @@ render, un símbolo que no resuelve, un número sin formato. Encontró exactamen
 (cifras del paso 2 sin separador de miles). Si el cribado de Drive no está a mano, cae a un
 universo sintético del mismo tamaño y corre igual.
 
-**La aplicación tiene pruebas unitarias integradas.** `npm test` ejecuta los casos de prueba sobre `scripts/lib/`, los servicios puros en `frontend/src/services/` (por ejemplo, el motor de rango, cálculos, parser y vocabulario de plantillas), las utilidades en `frontend/src/utils/` y las funciones de Firebase en `functions/` (~2.480 pruebas al 2026-09-01). Para un cambio en estos servicios, la suite debe quedar al 100 % en verde. Para cambios puramente visuales, la verificación sigue siendo manual en el navegador.
+**La aplicación tiene pruebas unitarias integradas.** `npm test` ejecuta los casos de prueba sobre `scripts/lib/`, los servicios puros en `frontend/src/services/` (por ejemplo, el motor de rango, cálculos, parser y vocabulario de plantillas), las utilidades en `frontend/src/utils/` y las funciones de Firebase en `functions/` (3.461 pruebas al 2026-12-16: 3.412 pasan, 7 se omiten y 42 fallan solo por los PDF de `Cpanel/public_html/demo-precios-transferencia/Archivos Prueba/`, que no están en git). Para un cambio en estos servicios, la suite debe quedar al 100 % en verde. Para cambios puramente visuales, la verificación sigue siendo manual en el navegador.
 
 ## Arquitectura
 
@@ -138,6 +138,8 @@ Registro de auditoría de quién cambió qué en cada estudio (spec:
   cadena SHA-256. `seq` es el orden autoritativo. Si el estado previo no coincide con el
   registrado se escribe un evento `salto` (autor indeterminado); si el payload del disparador
   viene truncado por tamaño, se lee el documento y se marca `antesDesconocido`/atribución incierta.
+  Un evento entregado tarde o duplicado (`enMs <= updateTimeMs` de la cabecera) se descarta, de
+  modo que una edición legítima puede aparecer luego como un `salto` sin autor.
 - **Se audita:** identidad del contribuyente y de la vinculada (`ent`, `nit`, `anio`, `ciiu`,
   `vinc*`…), operaciones y préstamos, rubros de EEFF (`t_s` y todo `t_*`, `segmento*`, `useadj`,
   `prime`, `pli`), comparables (altas/bajas/cambios), `cmode`, `criteriosScreening`,

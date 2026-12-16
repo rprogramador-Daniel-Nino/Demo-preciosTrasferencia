@@ -157,7 +157,7 @@ verificar contra la ubicación de la base antes de desplegar).
 **Autocuración: ningún guardado puede desaparecer sin dejar huella.** Un evento que no
 llega (documento demasiado grande para el disparador, reintentos agotados, entrega
 perdida) no puede quedar sin registro: es justo el caso de fraude que motiva esto. Por
-eso el documento de cabecera (`auditoria/_cabeza`) guarda también `estadoClave`, una
+eso el documento de cabecera (`auditoriaCabeza/actual`) guarda también `estadoClave`, una
 instantánea compacta de los campos clave tras el último evento registrado. Cada evento
 compara el `antes` del propio disparador contra ese `estadoClave`:
 
@@ -200,7 +200,7 @@ datos.actualizadoPor == request.auth.uid`. La aplicación siempre lo envía
 `chats`, `clientes`, `comparablesHistoricas` y `eeffComparables` quedan como están.
 
 **Orden.** El orden autoritativo es `seq`: se asigna dentro de la transacción sobre
-`auditoria/_cabeza`, que serializa los eventos. La vista pagina y muestra por `seq`
+`auditoriaCabeza/actual`, que serializa los eventos. La vista pagina y muestra por `seq`
 descendente (índice de un solo campo, sin índice compuesto) y enseña `en` como la hora de
 cada cambio. Si dos guardados llegan invertidos, el orden mostrado difiere de la hora real
 en segundos; lo cubre la autocuración (el estado encadenado sigue siendo coherente).
@@ -220,7 +220,7 @@ Entrada nueva en el menú lateral, **separada de las 6 etapas** (id `trazabilida
 número de etapa, por lo que `etapaAlcanzable` ya devuelve `true`). Es de solo lectura.
 
 ```
-Trazabilidad del estudio            Registro desde 16-dic-2026 · cadena íntegra ✓
+Trazabilidad del estudio            Registro desde 16-dic-2026 · Sin alteraciones detectadas en los N eventos cargados
 ─────────────────────────────────────────────────────────────────────────────
 Quién ha tocado este estudio    Ana R. · 14 cambios   Luis P. · 3 cambios
 Filtros: [Persona ▾] [Etapa ▾] [Campo ▾]                         [Actualizar]

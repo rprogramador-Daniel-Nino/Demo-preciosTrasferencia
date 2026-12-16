@@ -18,7 +18,7 @@
    - `diferenciar(antes, despues)` compara dos fotos y devuelve los cambios.
 
    Por qué se compara en dos pasos (foto → diferencia) y no los documentos crudos: la foto es
-   lo que se persiste en `auditoria/_cabeza.estadoClave`, y debe ser pequeña (no el estudio
+   lo que se persiste en `auditoriaCabeza/actual.estadoClave`, y debe ser pequeña (no el estudio
    entero) pero suficiente para reconstruir el diff si un evento se perdió. */
 
 const crypto = require('node:crypto');

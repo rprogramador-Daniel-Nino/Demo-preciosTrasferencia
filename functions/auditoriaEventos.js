@@ -1,7 +1,7 @@
 /* Planificación de los eventos de auditoría de un guardado del estudio.
 
    Módulo PURO (CommonJS, sin Firebase ni E/S): el disparador de Firestore (Tarea 3) lo llama
-   dentro de su transacción con la cabecera leída (`auditoria/_cabeza`), y él decide qué
+   dentro de su transacción con la cabecera leída (`auditoriaCabeza/actual`), y él decide qué
    eventos hay que escribir y cómo queda la cabecera. Lo que este módulo NO hace: asignar
    `en`, `hashPrevio` ni `hash` (los pone el disparador al encadenar), ni leer ni escribir nada.
 
