@@ -94,9 +94,16 @@ export default function BandejaEstudios({
                       </td>
                       <td className="py-3 px-4 font-medium text-zinc-900 dark:text-zinc-100">
                         {study.ent}
-                        {study.uid && study.uid !== miUid && (
-                          <div className="text-[11px] font-normal text-zinc-400">
-                            de {study.creadoPorNombre || 'otro consultor'}
+                        {/* Quién lo creó (fijo, el dueño real del espacio) y, si alguien más lo
+                            tocó después, quién fue el último en editarlo — siempre visible, no
+                            solo en filas ajenas: con todo el equipo editando cualquier estudio,
+                            saber quién hizo qué importa también en los propios. */}
+                        {(study.creadoPorNombre || study.actualizadoPorNombre) && (
+                          <div className="text-[11px] font-normal text-zinc-400" title="Quién creó este estudio y quién lo editó por última vez">
+                            Creó {study.creadoPorNombre || 'alguien del equipo'}
+                            {study.actualizadoPorNombre && study.actualizadoPorNombre !== study.creadoPorNombre && (
+                              <> · editó {study.actualizadoPorNombre}</>
+                            )}
                           </div>
                         )}
                       </td>
