@@ -17,11 +17,6 @@
       ]
     },
     {
-      "collectionGroup": "estudios",
-      "queryScope": "COLLECTION_GROUP",
-      "fields": [{ "fieldPath": "actualizadoEn", "order": "DESCENDING" }]
-    },
-    {
       "collectionGroup": "comparablesHistoricas",
       "queryScope": "COLLECTION",
       "fields": [
@@ -43,6 +38,14 @@
       "collectionGroup": "estudios",
       "fieldPath": "datos",
       "indexes": []
+    },
+    {
+      "collectionGroup": "estudios",
+      "fieldPath": "actualizadoEn",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" },
+        { "order": "DESCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
     },
     {
       "collectionGroup": "comparablesHistoricas",
