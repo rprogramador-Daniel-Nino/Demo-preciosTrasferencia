@@ -30,6 +30,16 @@ rules_version = '2';
 // Entrar sigue exigiendo cuenta de uno de los dos dominios con el correo verificado:
 // eso no cambia con este modelo compartido.
 //
+// Trazabilidad de estudios (2026-12-16): cada cambio a un estudio queda registrado por
+// una Cloud Function (functions/auditoriaRegistrar.js) en `estudios/{id}/auditoria`,
+// atribuido a quien figura en `actualizadoPor`. Por eso, para `estudios` —y solo para
+// ellos— ese campo es OBLIGATORIO y debe ser el uid de quien escribe
+// (`creacionEstudioCoherente`/`modificacionEstudioCoherente`): con las funciones
+// compartidas bastaba con que fuera verdadero SI venía, y un cliente que hablara directo
+// con Firestore podía omitirlo y dejar una edición sin autor en el rastro. La subcolección
+// `auditoria` es de solo lectura para el cliente (solo escribe la función, con Admin
+// SDK) y `auditoriaCabeza` —su estado interno— no la toca nadie desde el navegador.
+//
 // ===============================================================
 // Modelo de datos asumido
 // ===============================================================
@@ -38,6 +48,10 @@ rules_version = '2';
 //                                                 compartido entre todo el equipo
 // usuarios/{uid}/estudios/{estudioId}/chats/{chatId} — hilos del chat del asistente
 //                                                 (este SÍ sigue siendo privado)
+// usuarios/{uid}/estudios/{estudioId}/auditoria/{eventoId} — rastro de cambios del
+//                                                 estudio; lo escribe solo la función
+// usuarios/{uid}/estudios/{estudioId}/auditoriaCabeza/actual — estado interno de la
+//                                                 función; invisible para el cliente
 // estudiosIndice/{NIT}-{anio}                  — ancla de unicidad empresa+año
 // clientes/{nit}                                — contribuyentes, compartido
 // comparablesHistoricas/{clave}                 — catálogo de comparables, compartido
@@ -147,6 +161,23 @@ service cloud.firestore {
         && datos.actualizadoEn > request.time - duration.value(5, 'm')
         && (!('actualizadoPor' in datos) || datos.actualizadoPor == request.auth.uid)
         && nombrePropio(datos, 'actualizadoPorNombre');
+    }
+
+    // Variantes de las dos anteriores SOLO para `estudios` (2026-12-16, trazabilidad):
+    // idénticas, más la exigencia de que `actualizadoPor` venga y sea el uid de quien
+    // escribe. Las compartidas lo aceptan ausente porque `chats`, `clientes`,
+    // `comparablesHistoricas` y `eeffComparables` no tienen rastro de auditoría; no se
+    // tocan para no endurecer esas colecciones sin que nadie lo haya pedido.
+    function creacionEstudioCoherente(datos) {
+      return creacionCoherente(datos)
+        && 'actualizadoPor' in datos
+        && datos.actualizadoPor == request.auth.uid;
+    }
+
+    function modificacionEstudioCoherente(datos) {
+      return modificacionCoherente(datos)
+        && 'actualizadoPor' in datos
+        && datos.actualizadoPor == request.auth.uid;
     }
 
     function nombreCoherente(datos, campo) {
@@ -326,11 +357,26 @@ service cloud.firestore {
         allow read: if esMiembro();
         allow create: if esDueno(uid)
           && estudioValido(request.resource.data)
-          && creacionCoherente(request.resource.data);
+          && creacionEstudioCoherente(request.resource.data);
         allow update: if esMiembro()
           && estudioValido(request.resource.data)
-          && modificacionCoherente(request.resource.data);
+          && modificacionEstudioCoherente(request.resource.data);
         allow delete: if false;
+
+        // Rastro de auditoría del estudio (2026-12-16). Lo escribe solo la Cloud Function
+        // con Admin SDK, que no pasa por estas reglas: ni el dueño ni nadie puede crear,
+        // alterar ni borrar un evento desde el navegador. Lo puede leer cualquier miembro,
+        // igual que el estudio al que pertenece.
+        match /auditoria/{eventoId} {
+          allow read: if esMiembro();
+          allow write: if false;
+        }
+
+        // Estado interno de la función de auditoría (última línea base y secuencia).
+        // Ni lectura ni escritura desde el cliente.
+        match /auditoriaCabeza/{docId} {
+          allow read, write: if false;
+        }
 
         // Chat del asistente de este estudio. A diferencia del estudio, no se
         // comparte: es del consultor que conversa, no de quien el estudio esté
