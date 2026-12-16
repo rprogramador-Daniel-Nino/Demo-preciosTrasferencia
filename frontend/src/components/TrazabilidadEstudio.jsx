@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { RefreshCw, TriangleAlert, History, ShieldQuestion } from 'lucide-react';
+import { RefreshCw, TriangleAlert, History, ShieldQuestion, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { leerAuditoria } from '../services/firestoreRepo';
 import {
-  aFilas, agruparFilas, resumenPorPersona, filtrarFilas, formatearValor, formatearAntesDespues, volvioAlOriginal,
+  aFilas, agruparFilas, resumenPorPersona, filtrarFilas, formatearValor, formatearAntesDespues, volvioAlOriginal, verificarCadena,
 } from '../services/trazabilidad';
 
 /* Trazabilidad del estudio: quién cambió qué y cuándo, a partir del registro que escribe el
@@ -141,6 +141,82 @@ function FilaTrazabilidad({ fila }) {
   );
 }
 
+/* Verifica la cadena de hash de los eventos cargados cada vez que cambian (carga inicial,
+   «Ver más», «Actualizar»). Devuelve `null` mientras verifica, `{ fallo: true }` si el
+   navegador no puede calcular SHA-256 y, si no, el resultado de `verificarCadena`. Cada
+   verificación lleva su `cancelado`: si los eventos cambian a mitad de camino, el resultado
+   viejo se descarta y no pisa al nuevo. */
+function useIntegridad(eventos) {
+  const [integridad, setIntegridad] = useState(null);
+  useEffect(() => {
+    if (!Array.isArray(eventos) || !eventos.length) { setIntegridad(null); return undefined; }
+    let cancelado = false;
+    setIntegridad(null);
+    verificarCadena(eventos)
+      .then((r) => { if (!cancelado) setIntegridad(r); })
+      .catch(() => { if (!cancelado) setIntegridad({ fallo: true }); });
+    return () => { cancelado = true; };
+  }, [eventos]);
+  return integridad;
+}
+
+/**
+ * Indicador de integridad del registro. `integridad` es el resultado de `verificarCadena`
+ * (`null` mientras verifica). Aparte de `hayMas`, es presentacional: sirve para pintarlo con
+ * resultados de ejemplo (`smoke_panel.mjs`).
+ */
+export function IndicadorIntegridad({ integridad, hayMas = false }) {
+  const aviso = hayMas ? ' (el enlace con los eventos anteriores no se verifica)' : '';
+  if (integridad === null || integridad === undefined) {
+    return (
+      <div data-integridad="verificando" className="text-xs text-zinc-400 dark:text-zinc-500" aria-live="polite">
+        Verificando la cadena…
+      </div>
+    );
+  }
+  if (integridad.fallo) {
+    return (
+      <div data-integridad="fallo" className="text-xs text-amber-700 dark:text-amber-400">
+        No se pudo verificar la cadena en este navegador
+      </div>
+    );
+  }
+  if (!integridad.integra) {
+    return (
+      <div
+        data-integridad="rota"
+        role="alert"
+        className="inline-flex flex-wrap items-center justify-end gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300"
+      >
+        <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+        <span>Cadena rota en el evento {integridad.primerRoto}</span>
+        {hayMas && <span className="font-normal">{aviso.trim()}</span>}
+      </div>
+    );
+  }
+  if (!integridad.verificados) {
+    return (
+      <div data-integridad="sin-sellar" className="text-xs text-zinc-500 dark:text-zinc-400">
+        Registro sin sellar
+      </div>
+    );
+  }
+  return (
+    <div data-integridad="integra" className="text-xs text-emerald-700 dark:text-emerald-400">
+      <span className="inline-flex items-center gap-1 font-semibold">
+        <ShieldCheck className="w-3.5 h-3.5" />
+        Cadena íntegra ✓ ({integridad.verificados} {integridad.verificados === 1 ? 'evento verificado' : 'eventos verificados'})
+      </span>
+      {integridad.sinSellar > 0 && (
+        <span className="text-zinc-500 dark:text-zinc-400">
+          {' '}· {integridad.sinSellar} {integridad.sinSellar === 1 ? 'anterior' : 'anteriores'} al sellado
+        </span>
+      )}
+      {hayMas && <span className="text-zinc-500 dark:text-zinc-400">{aviso}</span>}
+    </div>
+  );
+}
+
 /**
  * Contenido de la vista, sin acceso a datos: recibe los eventos ya leídos. Separado del
  * contenedor para poder pintarlo con eventos de ejemplo (`smoke_panel.mjs`).
@@ -178,6 +254,7 @@ export function TrazabilidadContenido({
     return [...mapa.values()];
   }, [visibles]);
 
+  const integridad = useIntegridad(eventos);
   const hayEventos = (eventos || []).length > 0;
   const hayFiltros = !!(filtros.porUid || filtros.grupo || filtros.campo);
 
@@ -192,10 +269,15 @@ export function TrazabilidadContenido({
             Quién cambió qué y cuándo. Solo lectura: este registro no se puede editar desde la aplicación.
           </p>
         </div>
-        {registroDesde ? (
-          <div className="text-xs text-zinc-500 dark:text-zinc-400 text-right">
-            Registro desde <span className="font-semibold text-zinc-700 dark:text-zinc-300">{fechaLarga(registroDesde)}</span>
-            {!primerEventoEsCreacion && '; los cambios anteriores no existen'}
+        {(registroDesde || hayEventos) ? (
+          <div className="text-xs text-zinc-500 dark:text-zinc-400 text-right space-y-1.5">
+            {registroDesde ? (
+              <div>
+                Registro desde <span className="font-semibold text-zinc-700 dark:text-zinc-300">{fechaLarga(registroDesde)}</span>
+                {!primerEventoEsCreacion && '; los cambios anteriores no existen'}
+              </div>
+            ) : null}
+            {hayEventos ? <IndicadorIntegridad integridad={integridad} hayMas={hayMas} /> : null}
           </div>
         ) : null}
       </div>

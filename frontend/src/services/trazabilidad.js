@@ -213,3 +213,89 @@ export function formatearAntesDespues(antes, despues, campo) {
   const d = esBandera && (despues === null || despues === undefined) ? false : despues;
   return { antes: formatearValor(a, campo), despues: formatearValor(d, campo) };
 }
+
+/* ── Cadena de hash ──────────────────────────────────────────────────────────────────────
+   Réplica de `functions/auditoriaHash.js`: el servidor sella cada evento con
+   SHA-256(`${hashPrevio ?? ''}|${canonico(contenido)}`) y aquí se recalcula para comprobar que
+   nadie tocó el registro. DEBE producir los mismos bytes: las dos pruebas comparten un vector
+   fijo (`trazabilidad.test.js` y `auditoriaHash.test.js`). Si cambias algo aquí, cámbialo allá. */
+
+/** JSON con claves ordenadas recursivamente, sin espacios; `undefined` nunca aparece. */
+export function canonico(valor) {
+  if (valor === undefined || valor === null) return 'null';
+  if (Array.isArray(valor)) return `[${valor.map((x) => canonico(x)).join(',')}]`;
+  if (typeof valor === 'object') {
+    const claves = Object.keys(valor).filter((k) => valor[k] !== undefined).sort();
+    return `{${claves.map((k) => `${JSON.stringify(k)}:${canonico(valor[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(valor);
+}
+
+/* Campos del evento que entran al hash: todos menos `hash`, `hashPrevio` y `en` (la cubre `enMs`). */
+function contenidoDe(ev) {
+  const o = (v) => (v === undefined ? null : v);
+  return {
+    seq: o(ev.seq),
+    enMs: o(ev.enMs),
+    porUid: o(ev.porUid),
+    porNombre: o(ev.porNombre),
+    porCorreo: o(ev.porCorreo),
+    tipo: o(ev.tipo),
+    atribucionIncierta: o(ev.atribucionIncierta),
+    cambios: o(ev.cambios),
+    otrosCampos: o(ev.otrosCampos),
+    truncado: o(ev.truncado),
+  };
+}
+
+/** SHA-256 hexadecimal del evento encadenado a `hashPrevio` (`null` en el primero del estudio). */
+export async function hashEvento(ev, hashPrevio) {
+  const entrada = new TextEncoder().encode(`${hashPrevio ?? ''}|${canonico(contenidoDe(ev || {}))}`);
+  const resumen = await globalThis.crypto.subtle.digest('SHA-256', entrada);
+  return [...new Uint8Array(resumen)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Verifica la cadena de hash de los eventos cargados (en cualquier orden; se ordenan por `seq`).
+ *
+ * - Un evento sin `hash` es anterior a la cadena («sin sellar»): no rompe el veredicto y se
+ *   cuenta aparte. Uno sin sellar DESPUÉS de uno sellado sí es anómalo (el servidor sella
+ *   siempre) y se marca roto: borrar el hash sería la forma obvia de esquivar la comprobación.
+ * - Cada evento sellado debe tener el hash que sale de recalcularlo.
+ * - Dos eventos consecutivos deben tener `seq` consecutivos y, si ambos están sellados, el
+ *   `hashPrevio` del segundo debe ser el `hash` del primero. Un hueco de `seq` marca como roto
+ *   al evento posterior al hueco.
+ * - El primer evento cargado puede enlazar con uno más antiguo que no se cargó: de ese solo
+ *   se comprueba su propio hash.
+ *
+ * Devuelve `{ integra, primerRoto, sinSellar, verificados }`; `primerRoto` es el `seq` del
+ * primer evento inconsistente, o `null`.
+ */
+export async function verificarCadena(eventos) {
+  const lista = (Array.isArray(eventos) ? eventos : []).filter(Boolean)
+    .slice().sort((a, b) => a.seq - b.seq);
+  let primerRoto = null;
+  let sinSellar = 0;
+  let verificados = 0;
+  let hubo = false; // ya se vio un evento sellado
+  const marcar = (seq) => { if (primerRoto === null) primerRoto = seq; };
+
+  for (let i = 0; i < lista.length; i += 1) {
+    const ev = lista[i];
+    const previo = i > 0 ? lista[i - 1] : null;
+    const sellado = typeof ev.hash === 'string' && ev.hash !== '';
+    if (previo && ev.seq - previo.seq !== 1) marcar(ev.seq);
+    if (!sellado) {
+      sinSellar += 1;
+      if (hubo) marcar(ev.seq);
+      continue;
+    }
+    hubo = true;
+    verificados += 1;
+    if ((await hashEvento(ev, ev.hashPrevio ?? null)) !== ev.hash) marcar(ev.seq);
+    if (previo && typeof previo.hash === 'string' && previo.hash !== '' && (ev.hashPrevio ?? null) !== previo.hash) {
+      marcar(ev.seq);
+    }
+  }
+  return { integra: primerRoto === null, primerRoto, sinSellar, verificados };
+}

@@ -16,10 +16,14 @@
      <rutaEstudio>/auditoria/<eventId>-salto       hueco detectado por la autocuración
      <rutaEstudio>/auditoriaCabeza/actual          cabecera { seq, hash, estadoClave, updateTimeMs }
 
-   `hashPrevio` y `hash` se escriben en null: la cadena de hashes la agrega la Tarea 6. */
+   Cadena de hashes (`auditoriaHash.js`): dentro de la MISMA transacción que asigna `seq`, los
+   eventos se sellan a partir del hash de la cabecera (`null` si no hay) y la cabecera guarda
+   el hash del último. Así dos guardados simultáneos no pueden bifurcar la cadena: Firestore
+   reintenta la transacción perdedora con la cabecera ya actualizada. */
 
 const { Timestamp } = require('firebase-admin/firestore');
 const { planificarEventos } = require('./auditoriaEventos');
+const { sellar } = require('./auditoriaHash');
 
 const AUTOR_DESCONOCIDO = { nombre: 'Usuario desconocido', correo: '' };
 
@@ -87,17 +91,18 @@ async function registrarAuditoria({
       antes, despues, cabeza, autor, enMs: updateTimeMs, antesDesconocido: antesDesconocido === true,
     });
 
-    eventos.forEach((e) => {
+    const sellados = sellar(eventos, cabeza && cabeza.hash ? cabeza.hash : null);
+    sellados.forEach((e) => {
       const ref = e.tipo === 'salto' ? refSalto : refNormal;
-      tx.set(ref, {
-        ...e,
-        en: Timestamp.fromMillis(e.enMs),
-        hashPrevio: null,
-        hash: null,
-      });
+      tx.set(ref, { ...e, en: Timestamp.fromMillis(e.enMs) });
     });
-    /* Con `antesDesconocido` y sin cabecera hay cabecera nueva sin eventos: se escribe igual. */
-    if (cabezaNueva !== null) tx.set(refCabeza, cabezaNueva);
+    /* Con `antesDesconocido` y sin cabecera hay cabecera nueva sin eventos: se escribe igual
+       y conserva el hash que traiga. Con eventos, el hash de la cabecera es el del último. */
+    if (cabezaNueva !== null) {
+      tx.set(refCabeza, sellados.length
+        ? { ...cabezaNueva, hash: sellados[sellados.length - 1].hash }
+        : cabezaNueva);
+    }
     return { escritos: eventos.length };
   });
 }

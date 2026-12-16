@@ -3,6 +3,7 @@ const assert = require('node:assert');
 const { Timestamp } = require('firebase-admin/firestore');
 const { extraerEstadoClave } = require('./auditoriaEstudio');
 const { registrarAuditoria, manejarEventoAuditoria } = require('./auditoriaRegistrar');
+const { hashEvento } = require('./auditoriaHash');
 
 const RUTA = 'usuarios/uCreador/estudios/est1';
 const EN_MS = 1765900000000;
@@ -83,11 +84,11 @@ test('escribe el evento y avanza la cabecera', async () => {
   assert.strictEqual(evento.porCorreo, 'uAna@crconsultorescolombia.com');
   assert.strictEqual(evento.atribucionIncierta, false);
   assert.strictEqual(evento.hashPrevio, null);
-  assert.strictEqual(evento.hash, null);
+  assert.match(evento.hash, /^[0-9a-f]{64}$/);
   assert.strictEqual(evento.cambios[0].campo, 't_s');
   const cabeza = db.docs.get(`${RUTA}/auditoriaCabeza/actual`);
   assert.strictEqual(cabeza.seq, 1);
-  assert.strictEqual(cabeza.hash, null);
+  assert.strictEqual(cabeza.hash, evento.hash);
   assert.strictEqual(cabeza.updateTimeMs, EN_MS);
   assert.deepStrictEqual(cabeza.estadoClave, extraerEstadoClave({ ent: 'ACME', t_s: 150 }));
 });
@@ -195,6 +196,82 @@ test('un hueco escribe el salto con id "<eventId>-salto" antes del evento normal
   assert.strictEqual(salto.porUid, '');
   assert.strictEqual(normal.seq, 9);
   assert.strictEqual(db.docs.get(`${RUTA}/auditoriaCabeza/actual`).seq, 9);
+});
+
+/* ── cadena de hashes ── */
+
+const sinSello = ({ hash, hashPrevio, en, ...resto }) => resto;
+
+test('el primer evento del estudio tiene hashPrevio null y su hash recalculable', async () => {
+  const db = crearDb();
+  await registrarAuditoria(base(db));
+  const e = db.docs.get(`${RUTA}/auditoria/ev-1`);
+  assert.strictEqual(e.hashPrevio, null);
+  assert.strictEqual(e.hash, hashEvento(sinSello(e), null));
+});
+
+test('el hashPrevio del segundo evento es el hash del primero y la cabecera guarda el del ultimo', async () => {
+  const db = crearDb();
+  await registrarAuditoria(base(db, { eventId: 'ev-1' }));
+  await registrarAuditoria(base(db, {
+    eventId: 'ev-2', antes: { ent: 'ACME', t_s: 150 }, despues: { ent: 'ACME', t_s: 200 }, updateTimeMs: EN_MS + 1000,
+  }));
+  const e1 = db.docs.get(`${RUTA}/auditoria/ev-1`);
+  const e2 = db.docs.get(`${RUTA}/auditoria/ev-2`);
+  assert.strictEqual(e2.hashPrevio, e1.hash);
+  assert.strictEqual(e2.hash, hashEvento(sinSello(e2), e1.hash));
+  assert.notStrictEqual(e2.hash, e1.hash);
+  assert.strictEqual(db.docs.get(`${RUTA}/auditoriaCabeza/actual`).hash, e2.hash);
+});
+
+test('un salto y su evento normal quedan encadenados en orden y la cabecera guarda el del normal', async () => {
+  const hashCabeza = 'b'.repeat(64);
+  const db = crearDb({
+    [`${RUTA}/auditoriaCabeza/actual`]: {
+      seq: 7, hash: hashCabeza, estadoClave: extraerEstadoClave({ ent: 'ACME', t_s: 80 }), updateTimeMs: 1,
+    },
+  });
+  await registrarAuditoria(base(db));
+  const salto = db.docs.get(`${RUTA}/auditoria/ev-1-salto`);
+  const normal = db.docs.get(`${RUTA}/auditoria/ev-1`);
+  assert.strictEqual(salto.hashPrevio, hashCabeza);
+  assert.strictEqual(salto.hash, hashEvento(sinSello(salto), hashCabeza));
+  assert.strictEqual(normal.hashPrevio, salto.hash);
+  assert.strictEqual(normal.hash, hashEvento(sinSello(normal), salto.hash));
+  assert.strictEqual(db.docs.get(`${RUTA}/auditoriaCabeza/actual`).hash, normal.hash);
+});
+
+test('un reintento con el mismo eventId no reencadena ni cambia la cabecera', async () => {
+  const db = crearDb();
+  await registrarAuditoria(base(db));
+  const antesEvento = { ...db.docs.get(`${RUTA}/auditoria/ev-1`) };
+  const antesCabeza = { ...db.docs.get(`${RUTA}/auditoriaCabeza/actual`) };
+  await registrarAuditoria(base(db));
+  assert.deepStrictEqual(db.docs.get(`${RUTA}/auditoria/ev-1`), antesEvento);
+  assert.deepStrictEqual(db.docs.get(`${RUTA}/auditoriaCabeza/actual`), antesCabeza);
+});
+
+test('una cabecera sin hash (anterior a la cadena) deja el primer evento con hashPrevio null', async () => {
+  const db = crearDb({
+    [`${RUTA}/auditoriaCabeza/actual`]: {
+      seq: 2, hash: null, estadoClave: extraerEstadoClave({ ent: 'ACME', t_s: 100 }), updateTimeMs: 1,
+    },
+  });
+  await registrarAuditoria(base(db));
+  const e = db.docs.get(`${RUTA}/auditoria/ev-1`);
+  assert.strictEqual(e.seq, 3);
+  assert.strictEqual(e.hashPrevio, null);
+  assert.match(e.hash, /^[0-9a-f]{64}$/);
+});
+
+test('sin eventos (linea base) la cabecera conserva su hash', async () => {
+  const db = crearDb({
+    [`${RUTA}/auditoriaCabeza/actual`]: { seq: 4, hash: 'c'.repeat(64), updateTimeMs: 1 },
+  });
+  const r = await registrarAuditoria(base(db, { antes: null, antesDesconocido: true, autorIncierto: true }));
+  assert.deepStrictEqual(r, { escritos: 0 });
+  assert.strictEqual(db.docs.get(`${RUTA}/auditoriaCabeza/actual`).hash, 'c'.repeat(64));
+  assert.strictEqual(db.docs.get(`${RUTA}/auditoriaCabeza/actual`).seq, 4);
 });
 
 test('antesDesconocido sin cabecera escribe solo la cabecera base, sin eventos', async () => {

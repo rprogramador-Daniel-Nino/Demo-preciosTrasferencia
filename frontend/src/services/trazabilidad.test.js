@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import {
   aFilas, agruparFilas, resumenPorPersona, filtrarFilas, formatearValor, formatearAntesDespues, volvioAlOriginal, valoresIguales,
+  canonico, hashEvento, verificarCadena,
 } from './trazabilidad.js';
 
 const MIN = 60 * 1000;
@@ -203,4 +204,140 @@ test('volvioAlOriginal compara valores crudos: dos distintos que se verían igua
   assert.strictEqual(volvioAlOriginal(fila({ a: [1, 2] }, { a: [1, 2] })), true);
   assert.strictEqual(volvioAlOriginal(fila({ a: [1, 2] }, { a: [1, 3] })), false);
   assert.strictEqual(valoresIguales('1', 1), false);
+});
+
+/* ── cadena de hash ── */
+
+/* VECTOR COMPARTIDO: el mismo evento y los mismos hashes están pegados en
+   `functions/auditoriaHash.test.js`. Si una implementación cambia su canonización, una de las
+   dos pruebas se rompe. No recalcular sin cambiar las dos. */
+const EVENTO_VECTOR = {
+  seq: 42,
+  enMs: 1765900123456,
+  porUid: 'uMuñoz1',
+  porNombre: 'María Ángela Peña',
+  porCorreo: 'maria.pena@crconsultorescolombia.com',
+  tipo: 'modificado',
+  atribucionIncierta: false,
+  cambios: [
+    { campo: 't_s', etiqueta: 'Ingresos operacionales', grupo: 'eeff', tipo: 'escalar', antes: 1250000.5, despues: null },
+    {
+      tipo: 'lista', grupo: 'comparables', etiqueta: 'Comparables', campo: 'comparables', antes: null, despues: null,
+      altas: ['Compañía Ñandú S.A.'], bajas: [],
+      modificadas: [{ subcampo: 'op', id: 'ACME', despues: { z: 1, a: [true, null, 0.041] }, antes: { b: 'x', a: false } }],
+    },
+  ],
+  otrosCampos: ['nota', 'embudoSeleccion'],
+  truncado: false,
+};
+const HASH_PREVIO_VECTOR = 'a3f1c2d4e5b60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+const HASH_ESPERADO_SIN_PREVIO = '72a6e38ca90894700fbef4279b92d34bf78efcf7e706e497ebee00b8780fe7fe';
+const HASH_ESPERADO_CON_PREVIO = '91f186921ae7d41714f0b0ca3cd0d36812f8e7b89537a7d3abb8626864539647';
+
+test('vector compartido: el hash del primer evento (hashPrevio null) coincide con el de functions/', async () => {
+  assert.strictEqual(await hashEvento(EVENTO_VECTOR, null), HASH_ESPERADO_SIN_PREVIO);
+});
+
+test('vector compartido: el hash con hashPrevio coincide con el de functions/', async () => {
+  assert.strictEqual(await hashEvento(EVENTO_VECTOR, HASH_PREVIO_VECTOR), HASH_ESPERADO_CON_PREVIO);
+});
+
+test('canonico ordena claves recursivamente y nunca emite undefined', () => {
+  assert.strictEqual(canonico({ b: 1, a: { d: [3, 1, 2], c: 'x' } }), '{"a":{"c":"x","d":[3,1,2]},"b":1}');
+  assert.strictEqual(canonico({ a: undefined, b: 1 }), '{"b":1}');
+  assert.strictEqual(canonico([undefined, 1]), '[null,1]');
+});
+
+/** Cadena sellada de `n` eventos (seq desde `desde`), a partir de `previo`. */
+async function cadena(n, desde = 1, previo = null) {
+  const eventos = [];
+  let hashPrevio = previo;
+  for (let i = 0; i < n; i += 1) {
+    const base = evento(desde + i, T0 + i * MIN, 'u1', [escalar('t_s', i, i + 1)]);
+    const hash = await hashEvento(base, hashPrevio);
+    eventos.push({ ...base, hashPrevio, hash });
+    hashPrevio = hash;
+  }
+  return eventos;
+}
+
+test('verificarCadena acepta una cadena íntegra', async () => {
+  const r = await verificarCadena(await cadena(4));
+  assert.deepStrictEqual(r, { integra: true, primerRoto: null, sinSellar: 0, verificados: 4 });
+});
+
+test('verificarCadena acepta una cadena vacía', async () => {
+  assert.deepStrictEqual(await verificarCadena([]), { integra: true, primerRoto: null, sinSellar: 0, verificados: 0 });
+});
+
+test('verificarCadena detecta un evento editado (un despues) y devuelve su seq', async () => {
+  const ev = await cadena(4);
+  ev[2] = { ...ev[2], cambios: [{ ...ev[2].cambios[0], despues: 999 }] };
+  const r = await verificarCadena(ev);
+  assert.strictEqual(r.integra, false);
+  assert.strictEqual(r.primerRoto, 3);
+});
+
+test('verificarCadena detecta que se editó el nombre de quien hizo el cambio', async () => {
+  const ev = await cadena(3);
+  ev[1] = { ...ev[1], porNombre: 'Otra Persona' };
+  const r = await verificarCadena(ev);
+  assert.strictEqual(r.integra, false);
+  assert.strictEqual(r.primerRoto, 2);
+});
+
+test('verificarCadena detecta un hashPrevio que no es el hash del evento anterior', async () => {
+  const ev = await cadena(3);
+  /* Se recalcula el hash propio del evento 2 con otro hashPrevio: el hash propio cuadra
+     pero el enlace con el evento 1 no. */
+  const falso = 'f'.repeat(64);
+  const base = { ...ev[1] };
+  ev[1] = { ...base, hashPrevio: falso, hash: await hashEvento(base, falso) };
+  const r = await verificarCadena(ev);
+  assert.strictEqual(r.integra, false);
+  assert.strictEqual(r.primerRoto, 2);
+});
+
+test('verificarCadena detecta un seq faltante y marca el evento posterior al hueco', async () => {
+  const ev = await cadena(4);
+  ev.splice(1, 1); // quita el seq 2
+  const r = await verificarCadena(ev);
+  assert.strictEqual(r.integra, false);
+  assert.strictEqual(r.primerRoto, 3);
+});
+
+test('verificarCadena no puede comprobar el enlace del primer evento cargado, pero sí su propio hash', async () => {
+  const completa = await cadena(5);
+  const recorte = completa.slice(2); // seq 3..5: el 3 enlaza con un evento no cargado
+  assert.strictEqual((await verificarCadena(recorte)).integra, true);
+  recorte[0] = { ...recorte[0], porUid: 'uX' };
+  const r = await verificarCadena(recorte);
+  assert.strictEqual(r.integra, false);
+  assert.strictEqual(r.primerRoto, 3);
+});
+
+test('verificarCadena omite los eventos sin sellar (anteriores a la cadena) y los cuenta aparte', async () => {
+  const viejos = [
+    evento(1, T0, 'u1', [escalar('t_s', 1, 2)], { hash: null, hashPrevio: null }),
+    evento(2, T0 + MIN, 'u1', [escalar('t_s', 2, 3)]), // sin los campos de sello
+  ];
+  const sellados = await cadena(2, 3, null);
+  const r = await verificarCadena([...viejos, ...sellados]);
+  assert.deepStrictEqual(r, { integra: true, primerRoto: null, sinSellar: 2, verificados: 2 });
+  const soloViejos = await verificarCadena(viejos);
+  assert.deepStrictEqual(soloViejos, { integra: true, primerRoto: null, sinSellar: 2, verificados: 0 });
+});
+
+test('verificarCadena marca un evento sin sellar que aparece después de uno sellado (hash borrado)', async () => {
+  const ev = await cadena(3);
+  const r = await verificarCadena([ev[0], { ...ev[1], hash: null, hashPrevio: null }, ev[2]]);
+  assert.strictEqual(r.integra, false);
+  assert.strictEqual(r.primerRoto, 2);
+  assert.strictEqual(r.sinSellar, 1);
+});
+
+test('verificarCadena acepta los eventos en orden descendente tal como los lee la vista', async () => {
+  const ev = await cadena(3);
+  const r = await verificarCadena([...ev].reverse());
+  assert.strictEqual(r.integra, true);
 });

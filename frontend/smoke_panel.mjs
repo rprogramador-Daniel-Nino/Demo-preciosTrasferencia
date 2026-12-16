@@ -188,7 +188,8 @@ try {
   comprobar('estudio segmentado: muestra la segunda carga para el EEFF normal (balance)', /EEFF de toda la compañía/i.test(html5));
 
   /* ── 6. La trazabilidad: la vista pintada con eventos de ejemplo (sin Firestore) ── */
-  const { TrazabilidadContenido } = await vite.ssrLoadModule('/src/components/TrazabilidadEstudio.jsx');
+  const { TrazabilidadContenido, IndicadorIntegridad } = await vite.ssrLoadModule('/src/components/TrazabilidadEstudio.jsx');
+  const { hashEvento, verificarCadena } = await vite.ssrLoadModule('/src/services/trazabilidad.js');
   const T0 = Date.UTC(2026, 11, 16, 15, 0, 0); // 16-dic-2026, 10:00 en Bogotá
   const ev = (seq, min, uid, nombre, cambios, extra = {}) => ({
     seq, enMs: T0 + min * 60000, porUid: uid, porNombre: nombre, porCorreo: '',
@@ -233,6 +234,36 @@ try {
   comprobar('es de solo lectura: sin campos de texto ni botón de guardar',
     !/<textarea/.test(renderToStaticMarkup(React.createElement(TrazabilidadContenido, { eventos: eventosTraza })))
     && !/Guardar/.test(htmlTraza));
+
+  /* Indicador de integridad: el render de servidor no corre efectos, así que se pinta con
+     el resultado de verificar cadenas de ejemplo (una íntegra, una alterada, una sin sellar). */
+  const sellarCadena = async (lista) => {
+    const asc = [...lista].sort((a, b) => a.seq - b.seq);
+    let previo = null;
+    const salida = [];
+    for (const e of asc) {
+      const hash = await hashEvento(e, previo);
+      salida.push({ ...e, hashPrevio: previo, hash });
+      previo = hash;
+    }
+    return salida;
+  };
+  const cadenaOk = await sellarCadena(eventosTraza);
+  const cadenaAlterada = cadenaOk.map((e) => (e.seq === 4
+    ? { ...e, cambios: [{ ...e.cambios[0], despues: 1 }] }
+    : e));
+  const pintarIndicador = (props) => limpio(renderToStaticMarkup(React.createElement(IndicadorIntegridad, props)));
+  const okHtml = pintarIndicador({ integridad: await verificarCadena(cadenaOk) });
+  comprobar('cadena íntegra: «Cadena íntegra ✓ (8 eventos verificados)»', /Cadena íntegra ✓ \(8 eventos verificados\)/.test(okHtml));
+  const rotaHtml = pintarIndicador({ integridad: await verificarCadena(cadenaAlterada) });
+  comprobar('cadena alterada: «Cadena rota en el evento 4» como alerta', /Cadena rota en el evento 4/.test(rotaHtml)
+    && /role="alert"/.test(renderToStaticMarkup(React.createElement(IndicadorIntegridad, { integridad: await verificarCadena(cadenaAlterada) }))));
+  const sinHtml = pintarIndicador({ integridad: await verificarCadena(eventosTraza) });
+  comprobar('registro sin sellar', /Registro sin sellar/.test(sinHtml));
+  comprobar('con paginación pendiente avisa que el enlace anterior no se verifica',
+    /el enlace con los eventos anteriores no se verifica/.test(pintarIndicador({ integridad: await verificarCadena(cadenaOk), hayMas: true })));
+  comprobar('mientras verifica muestra un estado neutro', /Verificando la cadena/.test(pintarIndicador({ integridad: null })));
+  comprobar('la vista completa muestra el indicador (verificando en el render de servidor)', /Verificando la cadena/.test(htmlTraza));
 
   const htmlVacio = limpio(renderToStaticMarkup(React.createElement(TrazabilidadContenido, { eventos: [] })));
   comprobar('estado vacío', /Todavía no hay cambios registrados/.test(htmlVacio));
