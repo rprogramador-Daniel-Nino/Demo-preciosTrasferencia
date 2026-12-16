@@ -448,14 +448,16 @@ directamente, pero confirma que el resto de componentes que sí renderiza sigue
 sano tras el cambio de `App.jsx`).
 Corrido 2026-12-16: todas las comprobaciones pasaron, sin regresión.
 
-- [ ] **Step 4: Confirmar con el usuario antes de desplegar**
+- [x] **Step 4: Confirmar con el usuario antes de desplegar**
 
 Antes de ejecutar el Step 5, confirmar explícitamente: desplegar
 `firestore.rules`+`firestore.indexes.json` a `pruebas` y a producción es una
 acción difícil de revertir sobre datos reales — mismo criterio que el resto de
 esta Fase.
+Confirmado explícitamente 2026-12-16: el usuario pidió desplegar a ambos
+entornos de una vez ("no hay usuarios en caliente en el sistema").
 
-- [ ] **Step 5: Desplegar reglas e índice — juntos, nunca por separado**
+- [x] **Step 5: Desplegar reglas e índice — juntos, nunca por separado**
 
 Run (pruebas primero): `firebase deploy --only firestore:rules,firestore:indexes -P pruebas`
 Run (producción, tras confirmar que pruebas quedó bien): `firebase deploy --only firestore:rules,firestore:indexes`
@@ -463,8 +465,19 @@ Expected: ambos despliegues sin error; el índice nuevo puede tardar en terminar
 construirse (collection-group sobre 70+ documentos) — confirmar con `firebase
 firestore:indexes --project <proyecto>` que su estado final es `READY`, no
 `CREATING`, antes de dar el Step por cerrado.
+Ejecutado 2026-12-16. El primer intento falló: Firestore rechazó el índice de
+`actualizadoEn` (un solo campo, `queryScope: COLLECTION_GROUP`) declarado como
+entrada de `indexes` ("this index is not necesary, configure using single
+field index controls") — un índice de un solo campo a nivel de todo el grupo
+de colecciones no se declara como compuesto, va como `fieldOverrides`.
+Corregido (commit `4bfc492`), desplegado sin error a `pruebas` y a
+producción, confirmado `READY` en ambos con
+`firebase firestore:indexes --project <proyecto>`. Además, a pedido explícito
+del usuario, se corrió `firebase deploy` completo (Hosting + Functions) en los
+dos entornos para dejarlos sincronizados — confirmado por hash de bundle
+(`index-WUxCq2G8.js` en los dos).
 
-- [ ] **Step 6: Nota pendiente — verificación visual**
+- [x] **Step 6: Nota pendiente — verificación visual**
 
 Dejar anotado en `docs/superpowers/2026-12-15-contexto-estudios-compartidos.md`
 que la bandeja global (Step 4.1) quedó implementada y desplegada, pero su
@@ -472,7 +485,7 @@ verificación visual en navegador (abrir una fila ajena, marcar/desmarcar "Solo 
 estudios", confirmar que "Duplicar" no aparece en filas ajenas) sigue pendiente por
 falta de navegador en esta sesión — mismo pendiente que el resto de la Fase 2.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add docs/superpowers/2026-12-15-contexto-estudios-compartidos.md

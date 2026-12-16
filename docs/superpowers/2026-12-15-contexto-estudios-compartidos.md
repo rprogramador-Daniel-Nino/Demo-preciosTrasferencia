@@ -193,9 +193,22 @@ confirmación explícita del usuario.
    leer credenciales de aplicación. **Queda igual que el item 7**: la verificación
    visual real necesita un navegador, no disponible en esta sesión.
 2. ~~**Índice de Firestore sobrante**~~ — resuelto 2026-12-15, ver nota arriba.
-3. **Step 4.1 / bandeja global de verdad** — hoy el Dashboard solo lista los estudios
-   del propio uid; el flujo de búsqueda nuevo sí es transversal al equipo, pero la
-   bandeja de abajo no. Necesita un `collectionGroup` nuevo con su propio índice.
+3. ~~**Step 4.1 / bandeja global de verdad**~~ — **resuelto 2026-12-16.** Construido
+   según `docs/superpowers/plans/2026-12-15-bandeja-global.md` (commits del
+   2026-12-15 entre `afd9582` y `d5ca3bb`): `listarEstudiosGlobal` nuevo
+   (`collectionGroup('estudios')` ordenado por `actualizadoEn`, tope 200),
+   `Dashboard.jsx` con filtro "Solo mis estudios", `BandejaEstudios.jsx` abre filas
+   ajenas distinguiendo de quién son y oculta "Duplicar" en ellas. Verificado 2026-12-16:
+   suite completa (3354 pruebas, mismos 42 fallos preexistentes, ninguno nuevo), lint
+   (se encontró y retiró un import muerto, `listarEstudios` sobrante en `App.jsx`),
+   build y smoke test en verde. Desplegado a `pruebas` y producción a pedido explícito
+   del usuario ("no hay usuarios en caliente"): el índice collection-group de un solo
+   campo (`actualizadoEn`) tuvo que moverse de `indexes` (compuesto) a
+   `fieldOverrides` — Firestore lo rechazó como innecesario en ese formato (commit
+   `4bfc492`) — y ambos entornos quedaron con el mismo bundle (`index-WUxCq2G8.js`)
+   tras un `firebase deploy` completo en cada uno. **Sigue pendiente, igual que el
+   resto de la UI nueva**: la verificación visual en navegador (sin uno disponible en
+   esta sesión).
 4. **`estudiosDelCliente`** sigue sin ver estudios de compañeros (afecta "abrir" en
    `Clientes.jsx` sobre un estudio ajeno).
 5. ~~**Dos estudios duplicados de END GAME**~~ — decisión tomada 2026-12-15: se
