@@ -17,10 +17,6 @@ rules_version = '2';
 // reabría el estudio; el veredicto de la curación vivía solo en localStorage, así que
 // abrir el estudio en otra máquina obligaba a volver a pagar las consultas a Gemini.
 //
-// Mismo aislamiento que en Firestore y por las mismas razones: todo cuelga de
-// `usuarios/{uid}/…` y estas reglas comparan ese uid con el de quien pide, así que el
-// aislamiento es estructural y no depende de ningún campo del contenido.
-//
 // LEER DESDE EL NAVEGADOR EXIGE CONFIGURAR CORS EN EL BUCKET, y no se hace desde aquí:
 // estas reglas gobiernan el permiso, no las cabeceras. Subir un archivo funciona sin
 // tocar nada —lo atiende la API de Firebase, que responde con CORS permisivo—, pero
@@ -37,27 +33,29 @@ rules_version = '2';
 // `firebase deploy` NO lo aplica: no hay forma de declarar el CORS del bucket en
 // firebase.json, así que al crear un bucket nuevo hay que acordarse de esto.
 //
-// LIMITACIÓN CONOCIDA — compartir un estudio no comparte su cribado. En Firestore, el
-// dueño puede conceder lectura por correo (`compartidoCon`) y las reglas lo comprueban
-// consultando el documento. Las reglas de Storage no pueden leer Firestore: no existe
-// `get()` aquí. Quien reciba un estudio compartido lo verá completo salvo el universo,
-// y tendrá que cargar el Excel él mismo. Resolverlo exigiría duplicar la lista de
-// correos en la ruta del archivo o en sus metadatos, y eso abre la puerta a que las dos
-// copias digan cosas distintas.
+// Mismo modelo de "estudios compartidos" que firestore.rules (2026-12-14): el `{uid}`
+// del path es un accidente histórico de quién creó el estudio, no un límite de acceso.
+// Cualquier `esMiembro()` lee y escribe el cribado, la curación y la plantilla de
+// CUALQUIER estudio, igual que ya puede leer y editar el estudio mismo en Firestore.
+//
+// Hasta el 2026-12-16 esto seguía atado al dueño original (`esDueno(uid)`), heredado del
+// modelo de antes de esa fecha: la limitación que describía esta nota ("compartir un
+// estudio no comparte su cribado") se confirmó en vivo cuando un consultor abrió el
+// estudio de un compañero desde la bandeja global y no pudo restaurar el cribado
+// guardado (storage/unauthorized). Corregido reemplazando `esDueno(uid)` por
+// `esMiembro()` en las tres rutas de abajo.
 
 service firebase.storage {
   match /b/{bucket}/o {
 
-    /* Igual que en firestore.rules: cualquier cuenta de Google con el correo
-       verificado. Lo que protege los datos es el aislamiento por usuario. */
+    /* Mismo criterio que el `esMiembro()` de firestore.rules: cualquier cuenta
+       autenticada con el correo verificado. El `{uid}` del path ya no es un límite de
+       acceso (ver nota arriba) — lo que protege los datos es la autenticación, no el
+       aislamiento por usuario. */
     function esMiembro() {
       return request.auth != null
         && request.auth.token.email is string
         && request.auth.token.email_verified == true;
-    }
-
-    function esDueno(uid) {
-      return esMiembro() && request.auth.uid == uid;
     }
 
     /* El cribado de Capital IQ. 50 MB de tope: los exports reales rondan 1-5 MB y el
@@ -65,8 +63,8 @@ service firebase.storage {
        La extensión se comprueba para que esta carpeta no acabe siendo un almacén
        general: es el archivo del cribado o nada. */
     match /usuarios/{uid}/estudios/{estudioId}/cribado/{archivo} {
-      allow read, delete: if esDueno(uid);
-      allow write: if esDueno(uid)
+      allow read, delete: if esMiembro();
+      allow write: if esMiembro()
         && request.resource.size < 50 * 1024 * 1024
         && archivo.matches('.*\\.(xlsx|xls|csv|XLSX|XLS|CSV)');
     }
@@ -74,8 +72,8 @@ service firebase.storage {
     /* El veredicto de la curación. Un dictamen por candidata (coincide, motivo breve y
        perfil funcional): unos cientos de KB en el peor caso. */
     match /usuarios/{uid}/estudios/{estudioId}/curacion.json {
-      allow read, delete: if esDueno(uid);
-      allow write: if esDueno(uid)
+      allow read, delete: if esMiembro();
+      allow write: if esMiembro()
         && request.resource.size < 5 * 1024 * 1024;
     }
 
@@ -87,8 +85,8 @@ service firebase.storage {
        50 MB porque los recursos son imágenes en data URL —el logo y las páginas del
        cliente— y un caso real de anexo pesaba 5,25 MB por sí solo. */
     match /usuarios/{uid}/estudios/{estudioId}/plantilla.json {
-      allow read, delete: if esDueno(uid);
-      allow write: if esDueno(uid)
+      allow read, delete: if esMiembro();
+      allow write: if esMiembro()
         && request.resource.size < 50 * 1024 * 1024;
     }
 
