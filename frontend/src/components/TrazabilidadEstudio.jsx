@@ -146,27 +146,35 @@ function FilaTrazabilidad({ fila }) {
    navegador no puede calcular SHA-256 y, si no, el resultado de `verificarCadena`. Cada
    verificación lleva su `cancelado`: si los eventos cambian a mitad de camino, el resultado
    viejo se descarta y no pisa al nuevo. */
-function useIntegridad(eventos) {
+function useIntegridad(eventos, hayMas) {
   const [integridad, setIntegridad] = useState(null);
   useEffect(() => {
     if (!Array.isArray(eventos) || !eventos.length) { setIntegridad(null); return undefined; }
     let cancelado = false;
     setIntegridad(null);
-    verificarCadena(eventos)
+    verificarCadena(eventos, { hayMas })
       .then((r) => { if (!cancelado) setIntegridad(r); })
       .catch(() => { if (!cancelado) setIntegridad({ fallo: true }); });
     return () => { cancelado = true; };
-  }, [eventos]);
+  }, [eventos, hayMas]);
   return integridad;
 }
+
+const AYUDA_INTEGRIDAD = 'Detecta ediciones y borrados intermedios que no recalculen la cadena; no detecta que se borren los eventos más recientes ni que alguien recalcule toda la cadena.';
+
+/* `primerRoto` puede faltar o no ser un número si un evento llegó sin `seq` válido. */
+const etiquetaEvento = (seq) => (typeof seq === 'number' && Number.isFinite(seq) ? `el evento ${seq}` : 'un evento desconocido');
+
+const clasesAlertaIntegridad = 'inline-flex flex-wrap items-center justify-end gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300';
 
 /**
  * Indicador de integridad del registro. `integridad` es el resultado de `verificarCadena`
  * (`null` mientras verifica). Aparte de `hayMas`, es presentacional: sirve para pintarlo con
- * resultados de ejemplo (`smoke_panel.mjs`).
+ * resultados de ejemplo (`smoke_panel.mjs`). «Sin alteraciones detectadas» NO afirma que el
+ * registro esté completo: solo que los eventos cargados son coherentes entre sí.
  */
 export function IndicadorIntegridad({ integridad, hayMas = false }) {
-  const aviso = hayMas ? ' (el enlace con los eventos anteriores no se verifica)' : '';
+  const aviso = hayMas ? '(el enlace con los eventos anteriores no se verifica)' : '';
   if (integridad === null || integridad === undefined) {
     return (
       <div data-integridad="verificando" className="text-xs text-zinc-400 dark:text-zinc-500" aria-live="polite">
@@ -183,36 +191,50 @@ export function IndicadorIntegridad({ integridad, hayMas = false }) {
   }
   if (!integridad.integra) {
     return (
+      <div data-integridad="rota" role="alert" title={AYUDA_INTEGRIDAD} className={clasesAlertaIntegridad}>
+        <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+        <span>Cadena rota en {etiquetaEvento(integridad.primerRoto)}</span>
+        {hayMas && <span className="font-normal">{aviso}</span>}
+      </div>
+    );
+  }
+  if (integridad.sinSellarTrasCadena !== null && integridad.sinSellarTrasCadena !== undefined) {
+    return (
       <div
-        data-integridad="rota"
+        data-integridad="sin-sellar-tras-cadena"
         role="alert"
-        className="inline-flex flex-wrap items-center justify-end gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300"
+        title={`${AYUDA_INTEGRIDAD} Un evento sin sellar puede ser legítimo si se guardó durante un despliegue de la función; si no, alguien le borró el sello.`}
+        className={clasesAlertaIntegridad}
       >
         <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-        <span>Cadena rota en el evento {integridad.primerRoto}</span>
-        {hayMas && <span className="font-normal">{aviso.trim()}</span>}
+        <span>Evento sin sellar tras la cadena ({etiquetaEvento(integridad.sinSellarTrasCadena)})</span>
+        {hayMas && <span className="font-normal">{aviso}</span>}
       </div>
     );
   }
   if (!integridad.verificados) {
     return (
-      <div data-integridad="sin-sellar" className="text-xs text-zinc-500 dark:text-zinc-400">
-        Registro sin sellar
+      <div
+        data-integridad="sin-sellar"
+        title={AYUDA_INTEGRIDAD}
+        className="inline-flex items-center justify-end gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400"
+      >
+        <TriangleAlert className="w-3.5 h-3.5 shrink-0" />
+        Registro sin sellar: no se puede comprobar la integridad
       </div>
     );
   }
+  const n = integridad.verificados;
   return (
-    <div data-integridad="integra" className="text-xs text-emerald-700 dark:text-emerald-400">
+    <div data-integridad="integra" title={AYUDA_INTEGRIDAD} className="text-xs text-emerald-700 dark:text-emerald-400">
       <span className="inline-flex items-center gap-1 font-semibold">
         <ShieldCheck className="w-3.5 h-3.5" />
-        Cadena íntegra ✓ ({integridad.verificados} {integridad.verificados === 1 ? 'evento verificado' : 'eventos verificados'})
+        {n === 1 ? 'Sin alteraciones detectadas en el evento cargado' : `Sin alteraciones detectadas en los ${n} eventos cargados`}
       </span>
       {integridad.sinSellar > 0 && (
-        <span className="text-zinc-500 dark:text-zinc-400">
-          {' '}· {integridad.sinSellar} {integridad.sinSellar === 1 ? 'anterior' : 'anteriores'} al sellado
-        </span>
+        <span className="text-zinc-500 dark:text-zinc-400">{' '}· {integridad.sinSellar} sin sellar</span>
       )}
-      {hayMas && <span className="text-zinc-500 dark:text-zinc-400">{aviso}</span>}
+      {hayMas && <span className="text-zinc-500 dark:text-zinc-400">{' '}{aviso}</span>}
     </div>
   );
 }
@@ -254,7 +276,7 @@ export function TrazabilidadContenido({
     return [...mapa.values()];
   }, [visibles]);
 
-  const integridad = useIntegridad(eventos);
+  const integridad = useIntegridad(eventos, hayMas);
   const hayEventos = (eventos || []).length > 0;
   const hayFiltros = !!(filtros.porUid || filtros.grupo || filtros.campo);
 

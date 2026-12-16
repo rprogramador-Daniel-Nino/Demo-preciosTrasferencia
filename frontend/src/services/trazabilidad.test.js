@@ -263,11 +263,11 @@ async function cadena(n, desde = 1, previo = null) {
 
 test('verificarCadena acepta una cadena íntegra', async () => {
   const r = await verificarCadena(await cadena(4));
-  assert.deepStrictEqual(r, { integra: true, primerRoto: null, sinSellar: 0, verificados: 4 });
+  assert.deepStrictEqual(r, { integra: true, primerRoto: null, sinSellar: 0, verificados: 4, sinSellarTrasCadena: null });
 });
 
 test('verificarCadena acepta una cadena vacía', async () => {
-  assert.deepStrictEqual(await verificarCadena([]), { integra: true, primerRoto: null, sinSellar: 0, verificados: 0 });
+  assert.deepStrictEqual(await verificarCadena([]), { integra: true, primerRoto: null, sinSellar: 0, verificados: 0, sinSellarTrasCadena: null });
 });
 
 test('verificarCadena detecta un evento editado (un despues) y devuelve su seq', async () => {
@@ -323,17 +323,89 @@ test('verificarCadena omite los eventos sin sellar (anteriores a la cadena) y lo
   ];
   const sellados = await cadena(2, 3, null);
   const r = await verificarCadena([...viejos, ...sellados]);
-  assert.deepStrictEqual(r, { integra: true, primerRoto: null, sinSellar: 2, verificados: 2 });
+  assert.deepStrictEqual(r, { integra: true, primerRoto: null, sinSellar: 2, verificados: 2, sinSellarTrasCadena: null });
   const soloViejos = await verificarCadena(viejos);
-  assert.deepStrictEqual(soloViejos, { integra: true, primerRoto: null, sinSellar: 2, verificados: 0 });
+  assert.deepStrictEqual(soloViejos, { integra: true, primerRoto: null, sinSellar: 2, verificados: 0, sinSellarTrasCadena: null });
 });
 
-test('verificarCadena marca un evento sin sellar que aparece después de uno sellado (hash borrado)', async () => {
+test('un evento sin sellar tras la cadena se informa aparte (no es "cadena rota") y la cadena posterior sigue enlazando', async () => {
+  const ev = await cadena(4);
+  /* Instancia vieja: el evento 3 quedó sin sellar y el 4 enlaza con el último sellado (el 2). */
+  const base3 = { ...ev[2], hash: null, hashPrevio: null };
+  const base4 = { ...ev[3] };
+  const hash4 = await hashEvento(base4, ev[1].hash);
+  const r = await verificarCadena([ev[0], ev[1], base3, { ...base4, hashPrevio: ev[1].hash, hash: hash4 }]);
+  assert.deepStrictEqual(r, { integra: true, primerRoto: null, sinSellar: 1, verificados: 3, sinSellarTrasCadena: 3 });
+});
+
+test('verificarCadena: un hash despojado en medio de la cadena rompe el evento siguiente y se informa el sin sellar', async () => {
+  const ev = await cadena(4);
+  const r = await verificarCadena([ev[0], ev[1], { ...ev[2], hash: null, hashPrevio: null }, ev[3]]);
+  assert.strictEqual(r.integra, false);
+  assert.strictEqual(r.primerRoto, 4); // el 4 enlaza con el hash original del 3, no con el del 2
+  assert.strictEqual(r.sinSellarTrasCadena, 3);
+});
+
+test('prefijo despojado de hashes: el evento 2 sellado con hashPrevio no nulo tras uno sin sellar es roto', async () => {
   const ev = await cadena(3);
-  const r = await verificarCadena([ev[0], { ...ev[1], hash: null, hashPrevio: null }, ev[2]]);
+  const r = await verificarCadena([{ ...ev[0], hash: null, hashPrevio: null }, ev[1], ev[2]], { hayMas: false });
   assert.strictEqual(r.integra, false);
   assert.strictEqual(r.primerRoto, 2);
   assert.strictEqual(r.sinSellar, 1);
+  /* También con hayMas: tras un evento cargado sin sellar, el sellado debe empezar en null. */
+  const conMas = await verificarCadena([{ ...ev[0], hash: null, hashPrevio: null }, ev[1], ev[2]]);
+  assert.strictEqual(conMas.integra, false);
+  assert.strictEqual(conMas.primerRoto, 2);
+});
+
+test('verificarCadena: tras eventos sin sellar, el primer sellado con hashPrevio null es válido', async () => {
+  const viejo = evento(1, T0, 'u1', [], { hash: null });
+  const sellados = await cadena(2, 2, null);
+  const r = await verificarCadena([viejo, ...sellados], { hayMas: false });
+  assert.deepStrictEqual(r, { integra: true, primerRoto: null, sinSellar: 1, verificados: 2, sinSellarTrasCadena: null });
+});
+
+test('con hayMas false el primer evento cargado debe ser el seq 1', async () => {
+  const recorte = (await cadena(5)).slice(1); // seq 2..5, cabeza borrada
+  const r = await verificarCadena(recorte, { hayMas: false });
+  assert.strictEqual(r.integra, false);
+  assert.strictEqual(r.primerRoto, 2);
+  /* Con hayMas (valor por defecto) el mismo recorte es una página normal. */
+  assert.strictEqual((await verificarCadena(recorte)).integra, true);
+  assert.strictEqual((await verificarCadena(recorte, { hayMas: true })).integra, true);
+});
+
+test('con hayMas false el primer evento sellado debe tener hashPrevio null', async () => {
+  const base = evento(1, T0, 'u1', [escalar('t_s', 1, 2)]);
+  const falso = 'e'.repeat(64);
+  const ev = { ...base, hashPrevio: falso, hash: await hashEvento(base, falso) };
+  const r = await verificarCadena([ev], { hayMas: false });
+  assert.strictEqual(r.integra, false);
+  assert.strictEqual(r.primerRoto, 1);
+  assert.strictEqual((await verificarCadena([ev], { hayMas: true })).integra, true);
+});
+
+test('un registro entero sin sellar no se puede comprobar: verificados 0', async () => {
+  const todos = (await cadena(3)).map((e) => ({ ...e, hash: null, hashPrevio: null }));
+  const r = await verificarCadena(todos, { hayMas: false });
+  assert.deepStrictEqual(r, { integra: true, primerRoto: null, sinSellar: 3, verificados: 0, sinSellarTrasCadena: null });
+});
+
+test('verificarCadena detecta un seq duplicado', async () => {
+  const ev = await cadena(3);
+  const r = await verificarCadena([ev[0], ev[1], { ...ev[1] }, ev[2]]);
+  assert.strictEqual(r.integra, false);
+  assert.strictEqual(r.primerRoto, 2);
+});
+
+test('verificarCadena detecta un seq que no es un entero', async () => {
+  const ev = await cadena(3);
+  const r = await verificarCadena([ev[0], { ...ev[1], seq: '2' }, ev[2]]);
+  assert.strictEqual(r.integra, false);
+  assert.strictEqual(r.primerRoto, '2');
+  const sinSeq = await verificarCadena([ev[0], { ...ev[1], seq: undefined }, ev[2]]);
+  assert.strictEqual(sinSeq.integra, false);
+  assert.strictEqual(sinSeq.primerRoto, null);
 });
 
 test('verificarCadena acepta los eventos en orden descendente tal como los lee la vista', async () => {

@@ -208,8 +208,11 @@ en segundos; lo cubre la autocuración (el estado encadenado sigue siendo cohere
 **Cadena de hash** (se construye como **última fase separable**: si se recorta, el resto
 funciona igual): cada evento lleva `hash = SHA-256(hashPrevio + JSON canónico del evento
 sin hash)`, calculado en la misma transacción de la cabecera. La cadena se verifica en
-orden `seq`. Detecta eventos borrados o editados por alguien con acceso de administrador,
-que es el único que puede tocar la colección.
+orden `seq`. Detecta ediciones y borrados intermedios hechos por alguien con acceso de
+administrador (el único que puede tocar la colección) que no recalculen la cadena. No
+detecta el borrado de los eventos más recientes ni que se recalcule toda la cadena; ver
+"Restricciones y riesgos". El indicador de la vista dice «Sin alteraciones detectadas en los
+N eventos cargados»: no afirma que el registro esté completo.
 
 ### 4. Vista — `frontend/src/components/TrazabilidadEstudio.jsx`
 
@@ -258,6 +261,15 @@ Filtros: [Persona ▾] [Etapa ▾] [Campo ▾]                         [Actualiz
 - **Escrituras de scripts administrativos** (p. ej. `scripts/migrar-estudios-compartidos.js`)
   se atribuirían al último editor, porque no pasan por las reglas. Convención: fijar
   `actualizadoPor` a `script:<nombre>` en esos scripts.
+- **Límites de la cadena de hash.** (1) Si se borran los eventos más recientes la cadena
+  restante sigue siendo coherente: la cabecera (`auditoriaCabeza/actual`) no es legible
+  desde el cliente, así que no hay con qué contrastar el último `seq`/`hash`. (2) Un
+  administrador que recalcule toda la cadena la deja válida: no hay HMAC ni ancla externa.
+  (3) Un evento sin sellar legítimo —una instancia vieja de la función que escribe después de
+  una nueva durante un despliegue— se verá como alerta permanente «Evento sin sellar tras la
+  cadena» (con la cadena posterior enlazada al último evento sellado). Mitigaciones futuras,
+  fuera de alcance: leer la cabecera desde un callable y contrastarla, y/o anclar la cadena
+  con un HMAC bajo una clave de Secret Manager.
 - **Reglas sin pruebas automáticas**: el repo no tiene pruebas de `firestore.rules`.
   Validar el endurecimiento a mano en `pruebas` (guardar desde la aplicación, y un
   intento directo sin `actualizadoPor` que debe rechazarse).

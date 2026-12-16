@@ -253,13 +253,23 @@ try {
     ? { ...e, cambios: [{ ...e.cambios[0], despues: 1 }] }
     : e));
   const pintarIndicador = (props) => limpio(renderToStaticMarkup(React.createElement(IndicadorIntegridad, props)));
-  const okHtml = pintarIndicador({ integridad: await verificarCadena(cadenaOk) });
-  comprobar('cadena íntegra: «Cadena íntegra ✓ (8 eventos verificados)»', /Cadena íntegra ✓ \(8 eventos verificados\)/.test(okHtml));
-  const rotaHtml = pintarIndicador({ integridad: await verificarCadena(cadenaAlterada) });
+  const crudo = (props) => renderToStaticMarkup(React.createElement(IndicadorIntegridad, props));
+  const okHtml = pintarIndicador({ integridad: await verificarCadena(cadenaOk, { hayMas: false }) });
+  comprobar('cadena sin alteraciones: «Sin alteraciones detectadas en los 8 eventos cargados»', /Sin alteraciones detectadas en los 8 eventos cargados/.test(okHtml) && !/íntegra/.test(okHtml));
+  const rotaHtml = pintarIndicador({ integridad: await verificarCadena(cadenaAlterada, { hayMas: false }) });
   comprobar('cadena alterada: «Cadena rota en el evento 4» como alerta', /Cadena rota en el evento 4/.test(rotaHtml)
-    && /role="alert"/.test(renderToStaticMarkup(React.createElement(IndicadorIntegridad, { integridad: await verificarCadena(cadenaAlterada) }))));
-  const sinHtml = pintarIndicador({ integridad: await verificarCadena(eventosTraza) });
-  comprobar('registro sin sellar', /Registro sin sellar/.test(sinHtml));
+    && /role="alert"/.test(crudo({ integridad: await verificarCadena(cadenaAlterada, { hayMas: false }) })));
+  comprobar('primerRoto desconocido: etiqueta de respaldo', /Cadena rota en un evento desconocido/.test(pintarIndicador({ integridad: { integra: false, primerRoto: null, sinSellar: 0, verificados: 3, sinSellarTrasCadena: null } })));
+  const sinHtml = pintarIndicador({ integridad: await verificarCadena(eventosTraza, { hayMas: false }) });
+  comprobar('registro sin sellar: advertencia ámbar, no neutro', /Registro sin sellar: no se puede comprobar la integridad/.test(sinHtml)
+    && /text-amber-700/.test(crudo({ integridad: await verificarCadena(eventosTraza, { hayMas: false }) })));
+  const prefijoDespojado = cadenaOk.map((e) => (e.seq === 1 ? { ...e, hash: null, hashPrevio: null } : e));
+  comprobar('prefijo despojado de hashes: cadena rota en el evento 2',
+    /Cadena rota en el evento 2/.test(pintarIndicador({ integridad: await verificarCadena(prefijoDespojado, { hayMas: false }) })));
+  const hashBorradoAlFinal = cadenaOk.map((e) => (e.seq === 8 ? { ...e, hash: null, hashPrevio: null } : e));
+  const trasCadena = pintarIndicador({ integridad: await verificarCadena(hashBorradoAlFinal, { hayMas: false }) });
+  comprobar('evento sin sellar tras la cadena: estado propio con alerta', /Evento sin sellar tras la cadena \(el evento 8\)/.test(trasCadena) && !/Cadena rota/.test(trasCadena));
+  comprobar('la ayuda aclara los límites de la verificación', /no detecta que se borren los eventos más recientes/.test(crudo({ integridad: await verificarCadena(cadenaOk, { hayMas: false }) })));
   comprobar('con paginación pendiente avisa que el enlace anterior no se verifica',
     /el enlace con los eventos anteriores no se verifica/.test(pintarIndicador({ integridad: await verificarCadena(cadenaOk), hayMas: true })));
   comprobar('mientras verifica muestra un estado neutro', /Verificando la cadena/.test(pintarIndicador({ integridad: null })));

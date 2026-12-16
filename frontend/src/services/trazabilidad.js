@@ -257,45 +257,62 @@ export async function hashEvento(ev, hashPrevio) {
 
 /**
  * Verifica la cadena de hash de los eventos cargados (en cualquier orden; se ordenan por `seq`).
+ * `hayMas` dice si existen eventos más antiguos sin cargar (por defecto sí, el caso prudente).
  *
- * - Un evento sin `hash` es anterior a la cadena («sin sellar»): no rompe el veredicto y se
- *   cuenta aparte. Uno sin sellar DESPUÉS de uno sellado sí es anómalo (el servidor sella
- *   siempre) y se marca roto: borrar el hash sería la forma obvia de esquivar la comprobación.
- * - Cada evento sellado debe tener el hash que sale de recalcularlo.
- * - Dos eventos consecutivos deben tener `seq` consecutivos y, si ambos están sellados, el
- *   `hashPrevio` del segundo debe ser el `hash` del primero. Un hueco de `seq` marca como roto
- *   al evento posterior al hueco.
- * - El primer evento cargado puede enlazar con uno más antiguo que no se cargó: de ese solo
- *   se comprueba su propio hash.
+ * Detecta ediciones y borrados intermedios que no recalculen la cadena. NO detecta que se
+ * borren los eventos más recientes (la cabecera no es legible desde el cliente) ni que alguien
+ * con acceso de administrador recalcule toda la cadena (no hay HMAC ni ancla).
  *
- * Devuelve `{ integra, primerRoto, sinSellar, verificados }`; `primerRoto` es el `seq` del
- * primer evento inconsistente, o `null`.
+ * Es «roto» (`integra: false`, `primerRoto` = `seq` del primer evento inconsistente) cuando:
+ * - un `seq` no es un entero, o no es el siguiente al del evento anterior (hueco o repetido);
+ * - un evento sellado no tiene el hash que sale de recalcularlo;
+ * - un evento sellado no enlaza con el anterior: su `hashPrevio` debe ser el `hash` del último
+ *   evento sellado que lo precede o, si no hay ninguno (los anteriores están sin sellar, o
+ *   despojados de su hash), `null` —el servidor siempre escribe `null` ahí—;
+ * - con `hayMas === false` (todo cargado), el primer evento no es el `seq` 1 o, estando
+ *   sellado, su `hashPrevio` no es `null`. Con `hayMas`, el primero enlaza con un evento no
+ *   cargado: solo se comprueba su propio hash.
+ *
+ * Un evento sin `hash` ('sin sellar') se cuenta en `sinSellar`. Si aparece DESPUÉS de uno
+ * sellado no es una rotura: se informa aparte en `sinSellarTrasCadena` (`seq` del primero) —
+ * puede ser legítimo (una instancia vieja de la función durante un despliegue) o un hash
+ * borrado a mano—, y la cadena posterior sigue enlazando con el último evento sellado.
+ *
+ * Devuelve `{ integra, primerRoto, sinSellar, verificados, sinSellarTrasCadena }`.
  */
-export async function verificarCadena(eventos) {
+export async function verificarCadena(eventos, { hayMas = true } = {}) {
+  const clave = (e) => (Number.isFinite(e.seq) ? e.seq : -Infinity); // los de seq inválido primero: se marcan antes que el hueco que causan
   const lista = (Array.isArray(eventos) ? eventos : []).filter(Boolean)
-    .slice().sort((a, b) => a.seq - b.seq);
+    .slice().sort((a, b) => clave(a) - clave(b));
+  let roto = false;
   let primerRoto = null;
   let sinSellar = 0;
   let verificados = 0;
-  let hubo = false; // ya se vio un evento sellado
-  const marcar = (seq) => { if (primerRoto === null) primerRoto = seq; };
+  let sinSellarTrasCadena = null;
+  let ultimoSellado = null;
+  const marcar = (seq) => { if (!roto) { roto = true; primerRoto = seq === undefined ? null : seq; } };
+  const hayHash = (e) => typeof e.hash === 'string' && e.hash !== '';
 
   for (let i = 0; i < lista.length; i += 1) {
     const ev = lista[i];
     const previo = i > 0 ? lista[i - 1] : null;
-    const sellado = typeof ev.hash === 'string' && ev.hash !== '';
-    if (previo && ev.seq - previo.seq !== 1) marcar(ev.seq);
-    if (!sellado) {
+    if (!Number.isInteger(ev.seq)) marcar(ev.seq);
+    else if (previo && Number.isInteger(previo.seq) && ev.seq - previo.seq !== 1) marcar(ev.seq);
+    if (i === 0 && !hayMas && ev.seq !== 1) marcar(ev.seq);
+
+    if (!hayHash(ev)) {
       sinSellar += 1;
-      if (hubo) marcar(ev.seq);
+      if (ultimoSellado && sinSellarTrasCadena === null) sinSellarTrasCadena = ev.seq;
       continue;
     }
-    hubo = true;
     verificados += 1;
     if ((await hashEvento(ev, ev.hashPrevio ?? null)) !== ev.hash) marcar(ev.seq);
-    if (previo && typeof previo.hash === 'string' && previo.hash !== '' && (ev.hashPrevio ?? null) !== previo.hash) {
+    if (ultimoSellado) {
+      if ((ev.hashPrevio ?? null) !== ultimoSellado.hash) marcar(ev.seq);
+    } else if ((i > 0 || !hayMas) && (ev.hashPrevio ?? null) !== null) {
       marcar(ev.seq);
     }
+    ultimoSellado = ev;
   }
-  return { integra: primerRoto === null, primerRoto, sinSellar, verificados };
+  return { integra: !roto, primerRoto, sinSellar, verificados, sinSellarTrasCadena };
 }
