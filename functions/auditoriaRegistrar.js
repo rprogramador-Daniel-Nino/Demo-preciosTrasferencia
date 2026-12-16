@@ -128,7 +128,7 @@ function milisegundosDe(snapshot, evento) {
    Eventarc, y entonces se lee el documento con `leerDocumento(ruta)` y el `antes` se declara
    desconocido.
    El autor es `actualizadoPor` del documento (quien guardó), NO `params.uid` (el creador). */
-async function manejarEventoAuditoria(event, { db, resolverAutor, leerDocumento }) {
+async function procesarEventoAuditoria(event, { db, resolverAutor, leerDocumento }) {
   const params = event.params || {};
   const rutaEstudio = `usuarios/${params.uid}/estudios/${params.estudioId}`;
 
@@ -167,4 +167,56 @@ async function manejarEventoAuditoria(event, { db, resolverAutor, leerDocumento 
   });
 }
 
-module.exports = { registrarAuditoria, manejarEventoAuditoria };
+/* Códigos gRPC que merecen reintento: UNAVAILABLE 14, ABORTED 10, DEADLINE_EXCEEDED 4,
+   RESOURCE_EXHAUSTED 8, INTERNAL 13. Cualquier otro (INVALID_ARGUMENT 3, FAILED_PRECONDITION 9,
+   PERMISSION_DENIED 7, ...) fallaría igual en cada reintento. */
+const CODIGOS_GRPC_TRANSITORIOS = new Set([14, 10, 4, 8, 13]);
+const NOMBRES_GRPC_TRANSITORIOS = new Set([
+  'UNAVAILABLE', 'ABORTED', 'DEADLINE_EXCEEDED', 'RESOURCE_EXHAUSTED', 'INTERNAL',
+]);
+const ERRORES_DE_PROGRAMACION = [TypeError, RangeError, SyntaxError, ReferenceError];
+
+/* ¿Vale la pena que Cloud Functions reintente el evento tras este error? Con `retry: true` un
+   fallo permanente (documento de más de 1 MiB, nombre de campo inválido, un defecto del código)
+   se reintentaría hasta 7 días, releyendo cada vez un payload de hasta ~2 MiB.
+   - código gRPC numérico: solo los transitorios;
+   - código de texto: nombre gRPC transitorio o error de red de Node (ECONNRESET, ETIMEDOUT...);
+   - sin código: transitorio (los fallos de red suelen llegar sin código), salvo los errores de
+     programación (TypeError, RangeError...), que se repetirían idénticos. */
+function esErrorTransitorio(err) {
+  const codigo = err && err.code;
+  if (typeof codigo === 'number') return CODIGOS_GRPC_TRANSITORIOS.has(codigo);
+  if (typeof codigo === 'string' && codigo) {
+    return NOMBRES_GRPC_TRANSITORIOS.has(codigo.toUpperCase().replace(/-/g, '_')) || /^E[A-Z]+$/.test(codigo);
+  }
+  return !ERRORES_DE_PROGRAMACION.some((C) => err instanceof C);
+}
+
+/* Envoltorio de `procesarEventoAuditoria`: relanza solo los errores transitorios (para que
+   `retry: true` los reintente) y registra y descarta los demás. Cubre la resolución del autor,
+   la lectura del documento y la transacción. */
+async function manejarEventoAuditoria(event, deps) {
+  try {
+    return await procesarEventoAuditoria(event, deps);
+  } catch (err) {
+    if (esErrorTransitorio(err)) throw err;
+    const params = (event && event.params) || {};
+    console.error(
+      `auditoria: error permanente, el evento ${event && event.id} (usuarios/${params.uid}/estudios/${params.estudioId}) `
+      + `se descarta sin reintentos: ${(err && err.code) || (err && err.name) || 'error'}: ${(err && err.message) || err}`
+    );
+    return { escritos: 0 };
+  }
+}
+
+/* Los usuarios de servicio de los scripts (`actualizadoPor = 'script:<nombre>'`) no existen en
+   Auth: se usan tal cual como nombre. Devuelve null si el uid no sigue esa convención. */
+function autorDeScript(uid) {
+  return typeof uid === 'string' && uid.startsWith('script:') && uid.length > 'script:'.length
+    ? { nombre: uid, correo: '' }
+    : null;
+}
+
+module.exports = {
+  registrarAuditoria, manejarEventoAuditoria, esErrorTransitorio, autorDeScript,
+};

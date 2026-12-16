@@ -933,6 +933,11 @@ const CACHE_AUTORES = new Map();
 
 async function resolverAutorAuditoria(uid) {
   if (CACHE_AUTORES.has(uid)) return CACHE_AUTORES.get(uid);
+  const deScript = require('./auditoriaRegistrar').autorDeScript(uid);
+  if (deScript) {
+    CACHE_AUTORES.set(uid, deScript);
+    return deScript;
+  }
   const { getAuth } = require('firebase-admin/auth');
   const usuario = await getAuth().getUser(uid);
   const autor = {

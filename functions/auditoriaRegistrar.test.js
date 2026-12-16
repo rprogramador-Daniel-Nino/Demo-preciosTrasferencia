@@ -2,7 +2,9 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const { Timestamp } = require('firebase-admin/firestore');
 const { extraerEstadoClave } = require('./auditoriaEstudio');
-const { registrarAuditoria, manejarEventoAuditoria } = require('./auditoriaRegistrar');
+const {
+  registrarAuditoria, manejarEventoAuditoria, esErrorTransitorio, autorDeScript,
+} = require('./auditoriaRegistrar');
 const { hashEvento } = require('./auditoriaHash');
 
 const RUTA = 'usuarios/uCreador/estudios/est1';
@@ -382,4 +384,96 @@ test('manejarEvento: sin event.data y el documento ya no existe no hace nada', a
   });
   assert.deepStrictEqual(r, { escritos: 0 });
   assert.strictEqual(db.docs.size, 0);
+});
+
+/* ── Errores transitorios vs permanentes (retry: true) ── */
+
+function conCodigo(codigo, mensaje = 'fallo') {
+  const e = new Error(mensaje);
+  e.code = codigo;
+  return e;
+}
+
+/* Silencia y captura console.error durante `fn`, y lo restaura siempre. */
+async function capturandoConsoleError(fn) {
+  const original = console.error;
+  const llamadas = [];
+  console.error = (...args) => { llamadas.push(args.join(' ')); };
+  try {
+    await fn();
+  } finally {
+    console.error = original;
+  }
+  return llamadas;
+}
+
+test('esErrorTransitorio: codigos gRPC transitorios (14, 10, 4, 8, 13) y errores de red reintentan', () => {
+  [14, 10, 4, 8, 13].forEach((c) => assert.strictEqual(esErrorTransitorio(conCodigo(c)), true, `codigo ${c}`));
+  assert.strictEqual(esErrorTransitorio(conCodigo('ECONNRESET')), true);
+  assert.strictEqual(esErrorTransitorio(conCodigo('unavailable')), true);
+  assert.strictEqual(esErrorTransitorio(new Error('socket hang up')), true, 'sin codigo: transitorio');
+});
+
+test('esErrorTransitorio: codigos permanentes y errores de programacion no reintentan', () => {
+  [3, 5, 6, 7, 9, 16].forEach((c) => assert.strictEqual(esErrorTransitorio(conCodigo(c)), false, `codigo ${c}`));
+  assert.strictEqual(esErrorTransitorio(conCodigo('app/invalid-credential')), false);
+  assert.strictEqual(esErrorTransitorio(new TypeError('x')), false);
+  assert.strictEqual(esErrorTransitorio(new RangeError('x')), false);
+  assert.strictEqual(esErrorTransitorio(new SyntaxError('x')), false);
+});
+
+test('manejarEvento: un error transitorio de la transaccion se relanza (para que retry lo reintente)', async () => {
+  const db = crearDb();
+  db.runTransaction = async () => { throw conCodigo(14, 'UNAVAILABLE'); };
+  await assert.rejects(
+    manejarEventoAuditoria(evento(), { db, resolverAutor: AUTOR_OK }),
+    (err) => err.code === 14
+  );
+});
+
+test('manejarEvento: un error transitorio al leer el documento (sin event.data) se relanza', async () => {
+  const db = crearDb();
+  await assert.rejects(
+    manejarEventoAuditoria(evento({ data: undefined }), {
+      db, resolverAutor: AUTOR_OK, leerDocumento: async () => { throw conCodigo(4, 'DEADLINE_EXCEEDED'); },
+    }),
+    (err) => err.code === 4
+  );
+});
+
+test('manejarEvento: un error permanente (INVALID_ARGUMENT) se registra con id y ruta y NO se relanza', async () => {
+  const db = crearDb();
+  db.runTransaction = async () => { throw conCodigo(3, 'documento demasiado grande'); };
+  let r;
+  const logs = await capturandoConsoleError(async () => {
+    r = await manejarEventoAuditoria(evento(), { db, resolverAutor: AUTOR_OK });
+  });
+  assert.deepStrictEqual(r, { escritos: 0 });
+  assert.strictEqual(logs.length, 1);
+  assert.match(logs[0], /ev-9/);
+  assert.match(logs[0], /usuarios\/uCreador\/estudios\/est1/);
+  assert.match(logs[0], /documento demasiado grande/);
+});
+
+test('manejarEvento: un TypeError (defecto del codigo) se registra y NO se relanza', async () => {
+  const db = crearDb();
+  db.runTransaction = async () => { null.x; }; // eslint-disable-line no-unused-expressions
+  let r;
+  const logs = await capturandoConsoleError(async () => {
+    r = await manejarEventoAuditoria(evento(), { db, resolverAutor: AUTOR_OK });
+  });
+  assert.deepStrictEqual(r, { escritos: 0 });
+  assert.strictEqual(logs.length, 1);
+  assert.match(logs[0], /ev-9/);
+  assert.match(logs[0], /TypeError/);
+});
+
+/* ── Autores de script ── */
+
+test('autorDeScript: "script:<nombre>" se usa tal cual y lo demas devuelve null', () => {
+  assert.deepStrictEqual(autorDeScript('script:migracion'), { nombre: 'script:migracion', correo: '' });
+  assert.strictEqual(autorDeScript('uAna'), null);
+  assert.strictEqual(autorDeScript('script:'), null);
+  assert.strictEqual(autorDeScript(''), null);
+  assert.strictEqual(autorDeScript(undefined), null);
 });
