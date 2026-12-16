@@ -407,15 +407,15 @@ async function capturandoConsoleError(fn) {
   return llamadas;
 }
 
-test('esErrorTransitorio: codigos gRPC transitorios (14, 10, 4, 8, 13) y errores de red reintentan', () => {
-  [14, 10, 4, 8, 13].forEach((c) => assert.strictEqual(esErrorTransitorio(conCodigo(c)), true, `codigo ${c}`));
+test('esErrorTransitorio: codigos gRPC transitorios (1, 2, 4, 8, 10, 13, 14, 16) y errores de red reintentan', () => {
+  [1, 2, 4, 8, 10, 13, 14, 16].forEach((c) => assert.strictEqual(esErrorTransitorio(conCodigo(c)), true, `codigo ${c}`));
   assert.strictEqual(esErrorTransitorio(conCodigo('ECONNRESET')), true);
   assert.strictEqual(esErrorTransitorio(conCodigo('unavailable')), true);
   assert.strictEqual(esErrorTransitorio(new Error('socket hang up')), true, 'sin codigo: transitorio');
 });
 
 test('esErrorTransitorio: codigos permanentes y errores de programacion no reintentan', () => {
-  [3, 5, 6, 7, 9, 16].forEach((c) => assert.strictEqual(esErrorTransitorio(conCodigo(c)), false, `codigo ${c}`));
+  [3, 5, 6, 7, 9].forEach((c) => assert.strictEqual(esErrorTransitorio(conCodigo(c)), false, `codigo ${c}`));
   assert.strictEqual(esErrorTransitorio(conCodigo('app/invalid-credential')), false);
   assert.strictEqual(esErrorTransitorio(new TypeError('x')), false);
   assert.strictEqual(esErrorTransitorio(new RangeError('x')), false);
@@ -429,6 +429,31 @@ test('manejarEvento: un error transitorio de la transaccion se relanza (para que
     manejarEventoAuditoria(evento(), { db, resolverAutor: AUTOR_OK }),
     (err) => err.code === 14
   );
+});
+
+test('manejarEvento: CANCELLED (1), UNKNOWN (2) y UNAUTHENTICATED (16) se relanzan como transitorios', async () => {
+  for (const codigo of [1, 2, 16]) {
+    const db = crearDb();
+    db.runTransaction = async () => { throw conCodigo(codigo, 'transitorio'); };
+    await assert.rejects(
+      manejarEventoAuditoria(evento(), { db, resolverAutor: AUTOR_OK }),
+      (err) => err.code === codigo,
+      `codigo ${codigo}`
+    );
+  }
+});
+
+test('manejarEvento: los codigos permanentes (3, 5, 7, 9) se registran y NO se relanzan', async () => {
+  for (const codigo of [3, 5, 7, 9]) {
+    const db = crearDb();
+    db.runTransaction = async () => { throw conCodigo(codigo, 'permanente'); };
+    let r;
+    const logs = await capturandoConsoleError(async () => {
+      r = await manejarEventoAuditoria(evento(), { db, resolverAutor: AUTOR_OK });
+    });
+    assert.deepStrictEqual(r, { escritos: 0 }, `codigo ${codigo}`);
+    assert.strictEqual(logs.length, 1, `codigo ${codigo}`);
+  }
 });
 
 test('manejarEvento: un error transitorio al leer el documento (sin event.data) se relanza', async () => {

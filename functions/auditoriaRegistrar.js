@@ -167,12 +167,15 @@ async function procesarEventoAuditoria(event, { db, resolverAutor, leerDocumento
   });
 }
 
-/* Códigos gRPC que merecen reintento: UNAVAILABLE 14, ABORTED 10, DEADLINE_EXCEEDED 4,
-   RESOURCE_EXHAUSTED 8, INTERNAL 13. Cualquier otro (INVALID_ARGUMENT 3, FAILED_PRECONDITION 9,
-   PERMISSION_DENIED 7, ...) fallaría igual en cada reintento. */
-const CODIGOS_GRPC_TRANSITORIOS = new Set([14, 10, 4, 8, 13]);
+/* Códigos gRPC que merecen reintento. Replica la lista de reintentables del propio Admin SDK
+   (`isRetryableTransactionError` en @google-cloud/firestore): CANCELLED 1, UNKNOWN 2,
+   DEADLINE_EXCEEDED 4, RESOURCE_EXHAUSTED 8, ABORTED 10, INTERNAL 13, UNAVAILABLE 14 y
+   UNAUTHENTICATED 16. Cualquier otro (INVALID_ARGUMENT 3, PERMISSION_DENIED 7,
+   FAILED_PRECONDITION 9, ...) fallaría igual en cada reintento. */
+const CODIGOS_GRPC_TRANSITORIOS = new Set([1, 2, 4, 8, 10, 13, 14, 16]);
 const NOMBRES_GRPC_TRANSITORIOS = new Set([
-  'UNAVAILABLE', 'ABORTED', 'DEADLINE_EXCEEDED', 'RESOURCE_EXHAUSTED', 'INTERNAL',
+  'CANCELLED', 'UNKNOWN', 'DEADLINE_EXCEEDED', 'RESOURCE_EXHAUSTED', 'ABORTED', 'INTERNAL',
+  'UNAVAILABLE', 'UNAUTHENTICATED',
 ]);
 const ERRORES_DE_PROGRAMACION = [TypeError, RangeError, SyntaxError, ReferenceError];
 
