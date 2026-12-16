@@ -173,6 +173,17 @@ runtime. Con eso confirmado muerto, se borró el índice con
 `gcloud firestore indexes composite delete CICAgJiUsZIK` en los dos proyectos, con
 confirmación explícita del usuario.
 
+## Incidente 2026-12-16: el cribado de Capital IQ no se compartía
+
+Probando la bandeja global en vivo, un consultor abrió el estudio de un compañero y no
+pudo restaurar el cribado guardado (`storage/unauthorized`, `usuarios/{uid}/estudios/
+{id}/cribado/...`). Causa: `storage.rules` seguía atada a `esDueno(uid)` para el
+cribado, la curación y la plantilla — el cambio de "estudios compartidos" del
+2026-12-14 solo tocó `firestore.rules`, nunca `storage.rules`. Era exactamente la
+limitación que el propio archivo documentaba desde entonces. Corregido: las tres rutas
+pasan de `esDueno(uid)` a `esMiembro()`, desplegado a `pruebas` y producción
+(commit `45d1a90`).
+
 ## Pendientes reales, de mayor a menor urgencia
 
 1. **Step 7.5** — **parcialmente resuelto 2026-12-15.** Los secretos
