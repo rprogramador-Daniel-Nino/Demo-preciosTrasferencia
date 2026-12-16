@@ -330,6 +330,12 @@ function filaIndice(id, datos) {
        bloqueado en la etapa 1. */
     etapaMaxima: Number.isInteger(datos.etapaMaxima) ? datos.etapaMaxima : 6,
     actualizadoPorNombre: datos.actualizadoPorNombre || '',
+    /* De quién es el espacio (uid) donde vive el documento — el `uid` en el path no
+       cambia nunca, así que es lo correcto para decir "de Fulano" en una bandeja
+       compartida; `actualizadoPorNombre` es quien lo tocó por última vez y puede ser
+       cualquier miembro del equipo, lo que hacía mostrar "de [quien ve la bandeja]" en
+       un estudio que claramente no es suyo (bug reportado 2026-12-16). */
+    creadoPorNombre: datos.creadoPorNombre || '',
     /* El monto de operaciones con vinculados, que es lo que anuncia la columna del
        tablero. Se lee de `datos`, que ya viene en la respuesta —Firestore cobra por
        documento leído, no por campo—, en vez de duplicar la cifra en un campo propio. */

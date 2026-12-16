@@ -719,7 +719,7 @@ export default function App() {
     if (!fila) return;
     setBusquedaAbierta(false);
     if (fila.uid && fila.uid !== (usuario && usuario.uid)) {
-      abrirCompartido({ duenoUid: fila.uid, id: fila.id, duenoNombre: fila.actualizadoPorNombre });
+      abrirCompartido({ duenoUid: fila.uid, id: fila.id, duenoNombre: fila.creadoPorNombre });
     } else {
       selectStudy(fila.id);
     }
@@ -988,8 +988,8 @@ export default function App() {
           usuario={usuario}
           nuevoEstudioDesdeCliente={nuevoEstudioDesdeCliente}
           selectStudy={selectStudy}
-          abrirEstudioAjeno={({ uid, id, actualizadoPorNombre }) =>
-            abrirCompartido({ duenoUid: uid, id, duenoNombre: actualizadoPorNombre })}
+          abrirEstudioAjeno={({ uid, id, creadoPorNombre }) =>
+            abrirCompartido({ duenoUid: uid, id, duenoNombre: creadoPorNombre })}
         />
       )}
 

@@ -50,7 +50,7 @@ export default function Clientes({ usuario, nuevoEstudioDesdeCliente, selectStud
      local, ajeno por `abrirEstudioAjeno` (que internamente usa `abrirCompartido`). */
   const abrir = (estudio) => {
     if (estudio.uid && estudio.uid !== (usuario && usuario.uid)) {
-      abrirEstudioAjeno({ uid: estudio.uid, id: estudio.id, actualizadoPorNombre: estudio.actualizadoPorNombre });
+      abrirEstudioAjeno({ uid: estudio.uid, id: estudio.id, creadoPorNombre: estudio.creadoPorNombre });
     } else {
       selectStudy(estudio.id);
     }
@@ -164,14 +164,14 @@ export default function Clientes({ usuario, nuevoEstudioDesdeCliente, selectStud
                                       onClick={() => abrir(e)}
                                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 hover:bg-white dark:hover:bg-zinc-800"
                                       title={e.uid && e.uid !== (usuario && usuario.uid)
-                                        ? `Abrir este estudio (de ${e.actualizadoPorNombre || 'otro consultor'})`
+                                        ? `Abrir este estudio (de ${e.creadoPorNombre || 'otro consultor'})`
                                         : 'Abrir este estudio'}
                                     >
                                       <FileText className="w-3 h-3" />
                                       {e.anio}
                                       {e.uid && e.uid !== (usuario && usuario.uid) && (
                                         <span className="text-[10px] text-zinc-400">
-                                          ({e.actualizadoPorNombre || 'otro consultor'})
+                                          ({e.creadoPorNombre || 'otro consultor'})
                                         </span>
                                       )}
                                     </button>

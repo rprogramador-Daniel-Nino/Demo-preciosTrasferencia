@@ -96,7 +96,7 @@ export default function BandejaEstudios({
                         {study.ent}
                         {study.uid && study.uid !== miUid && (
                           <div className="text-[11px] font-normal text-zinc-400">
-                            de {study.actualizadoPorNombre || 'otro consultor'}
+                            de {study.creadoPorNombre || 'otro consultor'}
                           </div>
                         )}
                       </td>
