@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Sun, Moon, FileText, BarChart3, ShieldAlert, FileDown, Menu, X, BookOpen, LogOut, Lock
+  Sun, Moon, FileText, BarChart3, ShieldAlert, FileDown, Menu, X, BookOpen, LogOut, Lock, History
 } from 'lucide-react';
 import { etapaAlcanzable } from '../services/flujoEstudio';
 import GastoIABadge from './GastoIABadge';
@@ -28,6 +28,11 @@ export default function Layout({
     { id: 'comparables', label: '4. Motor Comparables', icon: BarChart3 },
     { id: 'auditoria', label: '5. Auditoría Norma', icon: ShieldAlert },
     { id: 'informe', label: '6. Generador Word', icon: FileDown },
+  ];
+  /* Fuera de las 6 etapas: no tiene número, así que `etapaAlcanzable` siempre la deja pasar
+     y no lleva candado. Es de solo lectura. */
+  const menuAuxiliar = [
+    { id: 'trazabilidad', label: 'Trazabilidad', icon: History },
   ];
 
   return (
@@ -87,6 +92,26 @@ export default function Layout({
                 </button>
               );
             })}
+
+            {/* Vista de consulta, separada de las etapas: siempre habilitada. */}
+            <div className="my-2 border-t border-zinc-200 dark:border-zinc-800" />
+            {menuAuxiliar.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0FA3A1]/50 ${isActive
+                      ? 'bg-[#0FA3A1]/15 text-[#0FA3A1] dark:bg-[#0FA3A1]/10'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                >
+                  <Icon className="w-4 h-4 flex-shrink-0" />
+                  {sidebarOpen && <span className="truncate">{item.label}</span>}
+                </button>
+              );
+            })}
           </nav>
 
           {/* Footer info */}
@@ -112,7 +137,7 @@ export default function Layout({
               </button>
             )}
             <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100 uppercase tracking-wide">
-              {menuItems.find(i => i.id === activeTab)?.label || 'Precios de Transferencia'}
+              {[...menuItems, ...menuAuxiliar].find(i => i.id === activeTab)?.label || 'Precios de Transferencia'}
             </h2>
           </div>
 

@@ -24,7 +24,7 @@
 
 import {
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, collection, collectionGroup, query,
-  orderBy, where, limit, serverTimestamp, runTransaction,
+  orderBy, where, limit, startAfter, serverTimestamp, runTransaction,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { montoOperacion } from '../utils/calculations';
@@ -407,6 +407,36 @@ export async function leerFilaDeUid(uid, id) {
   const instantanea = await getDoc(doc(db, 'usuarios', uid, ESTUDIOS, id));
   if (!instantanea.exists()) return null;
   return { ...filaIndice(id, instantanea.data()), uid };
+}
+
+/**
+ * Eventos de auditoría de un estudio (trazabilidad), por `seq`. Solo lectura: los escribe el
+ * disparador de `functions/` y las reglas no permiten otra cosa.
+ *
+ * Se lee por la ruta COMPLETA con el uid del DUEÑO del estudio —no el del usuario en
+ * sesión—: `auditoria` no tiene regla de collection-group, y en un estudio ajeno el espacio
+ * es el de quien lo creó. Sin `onSnapshot` a propósito: un listener por estudio abierto
+ * cuesta lecturas continuas, y la vista tiene su botón «Actualizar».
+ *
+ * Pagina con cursor: `despuesDeSeq` es el último `seq` ya visto. Pide uno de más para saber
+ * si queda otra página sin una consulta extra. Devuelve `{ eventos, hayMas }`.
+ */
+export async function leerAuditoria(duenoUid, estudioId, { tope = 100, despuesDeSeq = null, orden = 'desc' } = {}) {
+  if (!duenoUid || !estudioId) throw new Error('Falta el estudio o su dueño para leer la trazabilidad.');
+  const restricciones = [orderBy('seq', orden === 'asc' ? 'asc' : 'desc')];
+  if (despuesDeSeq !== null && despuesDeSeq !== undefined) restricciones.push(startAfter(despuesDeSeq));
+  restricciones.push(limit(tope + 1));
+  const instantanea = await getDocs(query(
+    collection(db, 'usuarios', duenoUid, ESTUDIOS, estudioId, 'auditoria'),
+    ...restricciones,
+  ));
+  const todos = instantanea.docs.map(d => {
+    const datos = d.data();
+    /* `enMs` viene escrito; la marca de `en` solo sirve de respaldo. */
+    const enMs = Number.isFinite(datos.enMs) ? datos.enMs : (datos.en && datos.en.toMillis ? datos.en.toMillis() : 0);
+    return { id: d.id, ...datos, enMs };
+  });
+  return { eventos: todos.slice(0, tope), hayMas: todos.length > tope };
 }
 
 /* ══════════════════════ chat del asistente (por estudio) ══════════════════════ */

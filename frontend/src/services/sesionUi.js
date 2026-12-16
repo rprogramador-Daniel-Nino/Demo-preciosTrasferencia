@@ -19,6 +19,7 @@ export const CLAVE_SESION_UI = 'pt:ui:sesion';
 /** Pestañas que exigen un estudio abierto, con el identificador que emite el Layout. */
 export const VISTAS_DEL_ESTUDIO = [
   'contribuyente', 'Operaciones', 'Estados financieros', 'comparables', 'auditoria', 'informe',
+  'trazabilidad',
 ];
 
 /** Pestañas que se consultan sin estudio abierto. */

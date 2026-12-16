@@ -187,6 +187,60 @@ try {
      trae."), fuera de la rama de segmentación. Se ajusta a una frase que sí es nueva. */
   comprobar('estudio segmentado: muestra la segunda carga para el EEFF normal (balance)', /EEFF de toda la compañía/i.test(html5));
 
+  /* ── 6. La trazabilidad: la vista pintada con eventos de ejemplo (sin Firestore) ── */
+  const { TrazabilidadContenido } = await vite.ssrLoadModule('/src/components/TrazabilidadEstudio.jsx');
+  const T0 = Date.UTC(2026, 11, 16, 15, 0, 0); // 16-dic-2026, 10:00 en Bogotá
+  const ev = (seq, min, uid, nombre, cambios, extra = {}) => ({
+    seq, enMs: T0 + min * 60000, porUid: uid, porNombre: nombre, porCorreo: '',
+    tipo: 'modificado', atribucionIncierta: false, cambios, otrosCampos: [], truncado: false, ...extra,
+  });
+  const esc = (campo, etiqueta, grupo, antes, despues) => ({ campo, etiqueta, grupo, tipo: 'escalar', antes, despues });
+  const eventosTraza = [
+    ev(8, 42, 'u2', 'Luis P.', [esc('t_s', 'Ingresos operacionales', 'eeff', 11000000000, 9800000000)]),
+    ev(7, 40, 'u1', 'Ana R.', [{
+      campo: 'comparables', etiqueta: 'Comparables', grupo: 'comparables', tipo: 'lista',
+      antes: null, despues: null, altas: [], bajas: ['ACME S.A.', 'Beta Ltda.'], modificadas: [],
+    }]),
+    ev(6, 30, '', '', [esc('t_c', 'Costos', 'eeff', 1, 2)], { tipo: 'salto', atribucionIncierta: true }),
+    ev(5, 15, 'u1', 'Ana R.', [esc('useadj', 'Usa cifras ajustadas', 'eeff', null, true)],
+      { atribucionIncierta: true, otrosCampos: ['embudoSeleccion'], truncado: true }),
+    ev(4, 6, 'u1', 'Ana R.', [esc('t_s', 'Ingresos operacionales', 'eeff', 11500000000, 12400000000)]),
+    ev(3, 3, 'u1', 'Ana R.', [esc('t_s', 'Ingresos operacionales', 'eeff', 11000000000, 11500000000)]),
+    ev(2, 1, 'u1', 'Ana R.', [{ campo: 'sintesisContratos', etiqueta: 'Síntesis de contratos', grupo: 'contribuyente', tipo: 'opaco', antes: null, despues: null }]),
+    ev(1, 0, 'u1', 'Ana R.', [], { tipo: 'creado' }),
+  ];
+  const htmlTraza = limpio(renderToStaticMarkup(React.createElement(TrazabilidadContenido, {
+    eventos: eventosTraza, hayMas: true, registroDesde: T0, primerEventoEsCreacion: false,
+  })));
+  console.log(`
+═══ TRAZABILIDAD · render OK, ${htmlTraza.length} caracteres ═══
+`);
+  comprobar('la fila de t_s muestra el valor formateado', /11\.000\.000\.000.*→.*9\.800\.000\.000/.test(htmlTraza));
+  comprobar('las dos ediciones seguidas de Ana se unen: 11.000.000.000 → 12.400.000.000', /11\.000\.000\.000 → 12\.400\.000\.000/.test(htmlTraza) && /2 ediciones seguidas/.test(htmlTraza));
+  comprobar('el aviso «Registro desde» con los cambios anteriores', /Registro desde 16 de dic de 2026 ; los cambios anteriores no existen/.test(htmlTraza));
+  comprobar('la nota al pie', /No incluye la narrativa de la Sección III, el catálogo de comparables, los anexos ni el cribado/.test(htmlTraza));
+  comprobar('el salto sale como autor indeterminado', /Autor indeterminado — ocurrió entre dos registros/.test(htmlTraza));
+  comprobar('la autoría incierta se marca', /autoría incierta/.test(htmlTraza));
+  comprobar('la bandera que se enciende se lee No → Sí', /No\s*→\s*Sí/.test(htmlTraza));
+  comprobar('un campo opaco dice solo «modificado»', /modificado/.test(htmlTraza));
+  comprobar('el guardado recortado se avisa', /El registro de este guardado se recortó/.test(htmlTraza));
+  comprobar('los comparables retirados se nombran', /Se retiraron 2: ACME S\.A\., Beta Ltda\./.test(htmlTraza));
+  comprobar('los otros campos se listan', /otros campos modificados: embudoSeleccion/.test(htmlTraza));
+  comprobar('el estudio creado', /Estudio creado/.test(htmlTraza));
+  comprobar('resumen por persona: Ana 7 cambios, Luis 1', /Ana R\. · 7 cambios/.test(htmlTraza) && /Luis P\. · 1 cambio/.test(htmlTraza));
+  comprobar('hay «Ver más» y «Actualizar»', /Ver más/.test(htmlTraza) && /Actualizar/.test(htmlTraza));
+  comprobar('sin cargar ni error no hay avisos de carga', !/Cargando la trazabilidad/.test(htmlTraza));
+  comprobar('es de solo lectura: sin campos de texto ni botón de guardar',
+    !/<textarea/.test(renderToStaticMarkup(React.createElement(TrazabilidadContenido, { eventos: eventosTraza })))
+    && !/Guardar/.test(htmlTraza));
+
+  const htmlVacio = limpio(renderToStaticMarkup(React.createElement(TrazabilidadContenido, { eventos: [] })));
+  comprobar('estado vacío', /Todavía no hay cambios registrados/.test(htmlVacio));
+  const htmlError = limpio(renderToStaticMarkup(React.createElement(TrazabilidadContenido, { eventos: [], error: 'permiso denegado' })));
+  comprobar('el error es visible', /No se pudo leer la trazabilidad: permiso denegado/.test(htmlError));
+  const htmlCarga = limpio(renderToStaticMarkup(React.createElement(TrazabilidadContenido, { eventos: [], cargando: true })));
+  comprobar('estado de carga', /Cargando la trazabilidad/.test(htmlCarga));
+
   console.log(fallos === 0
     ? '\n→ todas las comprobaciones pasaron'
     : `\n→ ${fallos} comprobación(es) fallaron`);

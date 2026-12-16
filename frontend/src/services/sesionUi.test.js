@@ -228,3 +228,13 @@ test('todas las vistas del estudio son acumulables', () => {
   VISTAS_DEL_ESTUDIO.forEach(tab => { e = acumularVistaMontada(e, { estudioId: 'e1', tab }); });
   assert.deepStrictEqual(e.tabs, VISTAS_DEL_ESTUDIO);
 });
+
+test('la trazabilidad es una vista del estudio: se recuerda, se reconoce y se acumula montada', () => {
+  assert.ok(VISTAS_DEL_ESTUDIO.includes('trazabilidad'));
+  assert.strictEqual(tabConocida('trazabilidad'), true);
+  const almacen = almacenFalso();
+  guardarSesionUi({ estudioId: 'e1', tab: 'trazabilidad' }, almacen);
+  assert.deepStrictEqual(leerSesionUi(almacen), { estudioId: 'e1', tab: 'trazabilidad' });
+  const e = acumularVistaMontada(null, { estudioId: 'e1', tab: 'trazabilidad' });
+  assert.deepStrictEqual(e.tabs, ['trazabilidad']);
+});

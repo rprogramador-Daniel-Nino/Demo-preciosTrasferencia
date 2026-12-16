@@ -6,6 +6,7 @@ import IngestaOperaciones from './components/IngestaOperaciones';
 import IngestaCifras from './components/IngestaCifras';
 import MotorComparables from './components/MotorComparables';
 import AuditoriaNorma from './components/AuditoriaNorma';
+import TrazabilidadEstudio from './components/TrazabilidadEstudio';
 import ReporteGenerador from './components/ReporteGenerador';
 import Acceso from './components/Acceso';
 import Clientes from './components/Clientes';
@@ -1048,6 +1049,10 @@ export default function App() {
                 /* `usuario` hace falta para guardar la plantilla del informe en la nube:
                    la ruta de Storage cuelga de su uid. */
                 <ReporteGenerador study={study} updateStudy={(f) => updateStudyDeEtapa('informe', f)} estudioId={activeStudyId} usuario={usuario} />
+              )}
+              {tab === 'trazabilidad' && (
+                /* Solo lectura: no recibe `updateStudy`. Lee por la ruta del DUEÑO. */
+                <TrazabilidadEstudio estudioId={activeStudyId} duenoUid={estudioAjeno ? estudioAjeno.duenoUid : usuario.uid} />
               )}
             </div>
           ))}
