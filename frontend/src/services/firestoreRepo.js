@@ -546,16 +546,38 @@ export async function guardarEstudioCompartido(duenoUid, id, study, usuario) {
 
 /* ══════════════════════ clientes ══════════════════════ */
 
+/* Tope de espera por la confirmación de la ficha del cliente. Reportado en vivo
+   2026-12-17: el canal de escrituras de Firestore puede quedarse sin entregar nunca el
+   recibido de un `setDoc` —el mismo cuelgue del 2026-09-05, aquí en vez de en el estudio—
+   y como la promesa ni resuelve ni rechaza, `guardarCliente` no terminaba jamás: el
+   autoguardado (App.jsx) se quedaba en «guardando…» para siempre, sin ningún aviso, porque
+   su propio vigilante de 30s vigila la ETAPA, no cada escritura suelta dentro de ella. Con
+   este tope, una escritura colgada rechaza a los 15s y el `catch` de App.jsx hace lo que ya
+   sabe hacer: avisar y dejar seguir editando. El estudio en sí ya quedó guardado antes de
+   llegar aquí —esta ficha es secundaria—, así que perderla no pierde el trabajo del
+   analista. */
+const TOPE_GUARDADO_CLIENTE_MS = 15000;
+
+function conTopeDeTiempo(promesa, ms, mensaje) {
+  return Promise.race([
+    promesa,
+    new Promise((_resolve, reject) => setTimeout(() => reject(new Error(mensaje)), ms)),
+  ]);
+}
+
 /** Guarda o completa el contribuyente del estudio. Devuelve el NIT normalizado. */
 export async function guardarCliente(study, usuario) {
   const nit = normalizarNit(study && study.nit);
   if (!nit || nit.length < 5) return null;
-  const instantanea = await getDoc(documento(usuario, CLIENTES, nit));
-  const previo = instantanea.exists() ? instantanea.data() : null;
-  const documentoNuevo = docCliente({ study, usuario, previo, marcaDeTiempo: serverTimestamp() });
-  if (!documentoNuevo) return null;
-  await setDoc(documento(usuario, CLIENTES, nit), documentoNuevo);
-  return nit;
+  return conTopeDeTiempo((async () => {
+    const instantanea = await getDoc(documento(usuario, CLIENTES, nit));
+    const previo = instantanea.exists() ? instantanea.data() : null;
+    const documentoNuevo = docCliente({ study, usuario, previo, marcaDeTiempo: serverTimestamp() });
+    if (!documentoNuevo) return null;
+    await setDoc(documento(usuario, CLIENTES, nit), documentoNuevo);
+    return nit;
+  })(), TOPE_GUARDADO_CLIENTE_MS,
+  'Se agotó el tiempo esperando que la nube confirmara la ficha del cliente.');
 }
 
 export async function listarClientes(usuario, tope = 500) {
