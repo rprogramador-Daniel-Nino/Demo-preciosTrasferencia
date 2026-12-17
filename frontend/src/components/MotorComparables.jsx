@@ -635,8 +635,28 @@ export default function MotorComparables({ study, updateStudy, estudioId, usuari
       },
     );
     return { rechazadas: rehecha.rechazadas, reserva: rehecha.reserva };
-  }, [motorAuditoria, universo, engineConfig, actividad, estudioAnteriorInfo, study, iaMatch,
-    capitalTrabajoTP]);
+    /* Dependencias de `study` reducidas a los campos que de verdad se leen (vía
+       `margenExaminada`/`cifrasExaminada` y `study.t_s`/`study.pli`), NUNCA el objeto
+       `study` entero. Reportado en vivo 2026-12-17: con `motorAuditoria` en null —como
+       queda tras recargar la página, antes de volver a pulsar «Ejecutar Selección
+       Automática»— este memo depende de CUALQUIER cambio en `study`, y el efecto de más
+       abajo (línea ~762) publica `matrizRechazo` —que depende de `auditoria`— DE VUELTA
+       en `study`. Con el objeto entero como dependencia, publicar creaba un `study` nuevo,
+       que disparaba este memo otra vez, que creaba un `matrizRechazo` nuevo, que volvía a
+       publicar: un bucle que recalculaba `scoreCandidates` sobre las 2.540 candidatas cada
+       ~350 ms, para siempre, y que el autoguardado de App.jsx veía como una edición
+       continua —la barra se quedaba en «guardando…» sin terminar nunca, aunque cada
+       escritura a Firestore sí se confirmara—. Un campo de estos cambiando de verdad
+       (p. ej. al editar las cifras del contribuyente) sigue recalculando la auditoría
+       igual que antes.
+
+       El lint de hooks no puede ver, a través de `margenExaminada(study)`, que solo se
+       leen estos campos, y pide `study` entero —el propio bucle que esto corrige—, así
+       que se silencia a propósito. */
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [motorAuditoria, universo, engineConfig, actividad, estudioAnteriorInfo,
+    study.t_s, study.t_op, study.t_c, study.t_ar, study.t_inv, study.t_ap, study.t_ppe,
+    study.seg_excluido, study.pli, iaMatch, capitalTrabajoTP]);
 
   /* La conciliación con el estudio anterior NO se recalcula en cada render.
 
