@@ -650,12 +650,17 @@ export default function App() {
     /* Razón social vacía y no «Nueva Empresa S.A.S»: ese texto se veía como un dato ya
        diligenciado y llegaba al informe si nadie lo cambiaba. Vacío, el tablero muestra
        «Sin razón social» y las guardas del generador lo cuentan como campo sin dato. */
-    /* Año gravable: no es un dato que el usuario escoja, lo calcula el sistema al
-       momento de crear el estudio. Un estudio de precios de transferencia se prepara
-       el año SIGUIENTE al que cubre (en 2026 se preparan los de 2025), así que tomar
-       el año actual tal cual —como hacía antes este campo cuando era editable—
-       producía estudios marcados con el año en curso en vez del año que realmente
-       declaran. Ver también BuscarEmpresaAnio.jsx y DatosContribuyente.jsx. */
+    /* Año gravable: por defecto, el año actual - 1, no el actual. Un estudio de
+       precios de transferencia se prepara el año SIGUIENTE al que cubre (en 2026 se
+       preparan los de 2025), así que partir del año en curso tal cual —como hacía
+       antes— producía estudios marcados con un año que no era el que realmente
+       declaran. Este valor es solo el de arranque: `crearEstudioDesdeBusqueda` lo
+       sobrescribe con el año que la persona escogió en BuscarEmpresaAnio.jsx (ahí sí
+       es editable, para poder crear el estudio de un año distinto o uno atrasado); el
+       único punto de creación que se queda con este default sin preguntar es
+       `nuevoEstudioDesdeCliente` (crear directo desde la fila de un cliente). Una vez
+       creado, el año ya no se edita en DatosContribuyente.jsx: cambiarlo ahí no
+       actualiza `estudiosIndice`, el candado de unicidad empresa+año. */
     ent: '', nit: '', anio: new Date().getFullYear() - 1,
     /* `tipo_estudio` y `estado` parten en los valores por defecto del ciclo de vida del
        estudio: Estándar/Borrador. `estado` lo cambia más adelante otra feature (acciones

@@ -244,15 +244,18 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
 
             <div className="flex flex-col">
               <label className="text-xs font-semibold text-zinc-500 mb-1.5">Año Gravable*</label>
-              {/* No editable: lo fija el sistema al crear el estudio (año actual - 1,
-                  ver estudioEnBlanco() en App.jsx y BuscarEmpresaAnio.jsx). Dejarlo
-                  editable permitía dejarlo en el año en curso por error. */}
+              {/* No editable AQUÍ: el año gravable se escoge una sola vez, al crear el
+                  estudio (modal "Nuevo estudio", BuscarEmpresaAnio.jsx), porque esa es
+                  la única vía que registra la empresa+año en `estudiosIndice` (el
+                  candado de unicidad). Cambiarlo después, desde este formulario, no
+                  tocaría ese índice y dejaría el estudio con un año que no coincide
+                  con el que de verdad tiene reservado. */}
               <input
                 type="number"
                 value={study.anio || ''}
                 disabled
                 readOnly
-                title="El año gravable lo calcula el sistema y no se puede editar."
+                title="El año gravable se fija al crear el estudio y no se puede cambiar después."
                 className={`${claseInput('anio')} opacity-70 cursor-not-allowed`}
               />
             </div>
