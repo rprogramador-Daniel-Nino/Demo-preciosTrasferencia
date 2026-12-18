@@ -214,7 +214,7 @@ export default function DatosContribuyente({ study, updateStudy, mostrarErrores 
                 onChange={(e) => handleTipoEstudioChange(e.target.value)}
                 className={claseInput('tipo_estudio')}
               >
-                <option value="estandar">Global</option>
+                <option value="estandar">Estandar</option>
                 <option value="prestamo">Préstamo</option>
                 <option value="segmentacion">Segmentación</option>
               </select>
