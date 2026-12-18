@@ -19,7 +19,11 @@ export default function BuscarEmpresaAnio({ usuario, alCerrar, onCrear, onAbrir 
   const [cargandoClientes, setCargandoClientes] = useState(true);
   const [texto, setTexto] = useState('');
   const [cliente, setCliente] = useState(null);
-  const [anio, setAnio] = useState(new Date().getFullYear());
+  /* Año gravable: no editable (ver estudioEnBlanco() en App.jsx). Un estudio se
+     prepara el año siguiente al que cubre, así que se fija en año actual - 1 y no se
+     deja escoger: dejarlo editable fue justo lo que llevó a crear estudios marcados
+     con el año en curso en vez del año que de verdad declaran. */
+  const anio = new Date().getFullYear() - 1;
   const [altaAbierta, setAltaAbierta] = useState(false);
   const [altaCampos, setAltaCampos] = useState({ nit: '', razonSocial: '', ciiu: '', objeto: '', representante: '', actividadEspecifica: '' });
   const [altaError, setAltaError] = useState('');
@@ -225,12 +229,12 @@ export default function BuscarEmpresaAnio({ usuario, alCerrar, onCrear, onAbrir 
 
               <div>
                 <label className="block text-xs font-semibold text-zinc-600 dark:text-zinc-400 mb-1">Año gravable</label>
-                <input
-                  type="number"
-                  value={anio}
-                  onChange={(e) => setAnio(Number(e.target.value) || '')}
-                  className="w-32 bg-white dark:bg-[#09090b] border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-zinc-950 dark:text-zinc-100"
-                />
+                <p
+                  className="w-32 bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-zinc-700 dark:text-zinc-300"
+                  title="Se calcula solo: el año anterior al actual."
+                >
+                  {anio}
+                </p>
               </div>
 
               {consulta === 'cargando' && (

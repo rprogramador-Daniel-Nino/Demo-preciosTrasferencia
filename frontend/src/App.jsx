@@ -650,7 +650,13 @@ export default function App() {
     /* Razón social vacía y no «Nueva Empresa S.A.S»: ese texto se veía como un dato ya
        diligenciado y llegaba al informe si nadie lo cambiaba. Vacío, el tablero muestra
        «Sin razón social» y las guardas del generador lo cuentan como campo sin dato. */
-    ent: '', nit: '', anio: 2025,
+    /* Año gravable: no es un dato que el usuario escoja, lo calcula el sistema al
+       momento de crear el estudio. Un estudio de precios de transferencia se prepara
+       el año SIGUIENTE al que cubre (en 2026 se preparan los de 2025), así que tomar
+       el año actual tal cual —como hacía antes este campo cuando era editable—
+       producía estudios marcados con el año en curso en vez del año que realmente
+       declaran. Ver también BuscarEmpresaAnio.jsx y DatosContribuyente.jsx. */
+    ent: '', nit: '', anio: new Date().getFullYear() - 1,
     /* `tipo_estudio` y `estado` parten en los valores por defecto del ciclo de vida del
        estudio: Estándar/Borrador. `estado` lo cambia más adelante otra feature (acciones
        de confirmación), no un selector manual en este formulario. */
@@ -703,9 +709,8 @@ export default function App() {
     }
   };
 
-  /* Estudio nuevo con los datos del contribuyente ya diligenciados. El año arranca en
-     el actual: lo habitual es que el estudio que falta sea el del año siguiente al
-     último que se hizo, y de todas formas se edita en el paso 1. */
+  /* Estudio nuevo con los datos del contribuyente ya diligenciados. El año gravable
+     lo pone `estudioEnBlanco()` (año actual - 1) y ya no se edita en el paso 1. */
   const nuevoEstudioDesdeCliente = (cliente) => crearEstudio({
     ...estudioEnBlanco(),
     ent: cliente.razonSocial || '',
